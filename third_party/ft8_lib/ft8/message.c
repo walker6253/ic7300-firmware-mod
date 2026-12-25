@@ -3,6 +3,9 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* Provided by the freestanding shim; not declared by ISO C11 <string.h>. */
+char *stpcpy(char *dst, const char *src);
+
 #define LOG_LEVEL LOG_WARN
 #include "debug.h"
 
