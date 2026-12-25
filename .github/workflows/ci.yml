@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  build-apps:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install ARM toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-none-eabi binutils-arm-none-eabi
+
+      - name: Check Python scripts
+        run: |
+          python3 -m py_compile \
+            sdk/loader/build.py \
+            sdk/tools/build_app.py \
+            sdk/tools/build_ft8.py \
+            sdk/tools/gen_ft8_assets.py \
+            sdk/tools/gen_ft8_countries.py \
+            sdk/tools/gen_ft8_ui_assets.py
+
+      - name: Build CW app
+        run: |
+          mkdir -p build
+          python3 sdk/tools/build_app.py -o build/CW.BIN \
+            app/main.c app/resample/resample.c
+
+      - name: Build FT8/FT4 app
+        run: |
+          mkdir -p build
+          python3 sdk/tools/build_ft8.py -o build/FT8.BIN

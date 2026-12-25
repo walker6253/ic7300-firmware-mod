@@ -1,0 +1,51 @@
+name: Bug report
+description: Report a reproducible problem in QEMU or on IC-7300 hardware.
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting a problem. Do not attach Icom firmware files,
+        generated loader images, credentials, or private log data.
+  - type: input
+    id: commit
+    attributes:
+      label: Version / commit
+      placeholder: commit hash or release tag
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Environment
+      options:
+        - QEMU simulator
+        - IC-7300 hardware
+        - Build only
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: Exact menu, mode, frequency, and button sequence
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected behavior
+    validations:
+      required: true
+  - type: textarea
+    id: observed
+    attributes:
+      label: Observed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: safety
+    attributes:
+      label: Transmit safety
+      description: For RF/transmit issues, state power, mode, dummy load/antenna, and ALC.

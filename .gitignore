@@ -1,0 +1,36 @@
+# Icom proprietary firmware and locally generated loader images
+/firmware/*
+
+# Build outputs and SD-card binaries
+/build/
+/sdcard/IC-7300/
+/sdcard/homebrew/*.BIN
+
+# Compiler/build intermediates
+*.o
+*.elf
+*.a
+*.map
+*.log
+*.ppm
+sdk/loader/build/
+
+# Vendored ft8_lib build and large test corpus
+third_party/ft8_lib/.build/
+third_party/ft8_lib/test/
+third_party/ft8_lib/decode_ft8
+third_party/ft8_lib/gen_ft8
+third_party/ft8_lib/test_ft8
+third_party/ft8_lib/libft8.a
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+
+# Editors and OS metadata
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

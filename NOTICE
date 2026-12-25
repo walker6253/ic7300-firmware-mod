@@ -1,0 +1,63 @@
+IC-7300 1.43 Homebrew — licensing and attribution notes
+
+Original project code and documentation are licensed under the MIT License in
+LICENSE, except for the third-party and Icom-derived material listed below.
+
+1. Icom Inc. material
+
+   No Icom firmware image, manual, or schematic is distributed in this
+   repository. The loader must be built locally from a user-supplied,
+   legally obtained IC-7300 v1.43 firmware image.
+
+   Some interoperability assets and tables in this repository are derived from,
+   or generated from, Icom firmware data — for example the CW glyph table in
+   app/font705.h and Icom-derived interface bitmaps. These files are included
+   only for interoperability and are not claimed as original work under the
+   MIT License. "Icom", "IC-7300", and related marks are trademarks of Icom
+   Inc. This project is independent and is not affiliated with or endorsed by
+   Icom.
+
+2. ic7300-homebrew SDK
+
+   sdk/ is based on and adapted from:
+
+       https://github.com/jeskko/ic7300-homebrew
+       Copyright (c) 2026 Jarkko Vääräniemi
+
+   The upstream SDK is distributed under the MIT License. A verbatim copy is
+   included at sdk/LICENSE. Local additions and IC-7300 v1.43 relocation work
+   are covered by this repository's LICENSE.
+
+3. IC-705-Firmware reference material
+
+   CW decoder logic, FT8/FT4 interface behavior, font subsets, flags, and
+   related interoperability code were studied from or adapted from:
+
+       https://github.com/BI1BIF/IC-705-Firmware
+
+   That project asks users to preserve attribution and not copy its original
+   work for sale, paid downloads, or bundled commercial resale without
+   permission. Those upstream files/derivatives are not relicensed by this
+   project's MIT License. Upstream notices are reproduced verbatim under
+   LICENSES/IC705-*.
+
+4. Bundled third-party components
+
+   - ft8_lib: MIT, Copyright (c) 2018 Kārlis Goba.
+     See third_party/ft8_lib/LICENSE and LICENSES/IC705-NOTICES.txt.
+   - KISS FFT: BSD-3-Clause, Copyright (c) 2003-2010 Mark Borgerding.
+     See LICENSES/IC705-NOTICES.txt.
+   - Noto Sans SC subset: SIL Open Font License 1.1.
+     See LICENSES/IC705-NOTICES.txt.
+   - Fusion Pixel / Ark Pixel font subsets: SIL Open Font License 1.1.
+     See LICENSES/IC705-FONT-LICENSES.txt.
+   - flag-icons: MIT, Copyright (c) 2013 Panayiotis Lipiridis.
+     See LICENSES/IC705-NOTICES.txt.
+   - DXCC metadata: MIT, Copyright (c) 2023 BG7YOZ.
+     See LICENSES/IC705-NOTICES.txt.
+
+5. ICAP SDK attribution
+
+   The 12 kHz to 8 kHz FIR resampler under app/resample/ is based on the ICAP
+   SDK by Dawid SQ6EMM (https://github.com/sq6emm/icap-sdk), MIT License,
+   Copyright (c) 2026 Dawid SQ6EMM. See LICENSES/ICAP-SDK-MIT.txt.

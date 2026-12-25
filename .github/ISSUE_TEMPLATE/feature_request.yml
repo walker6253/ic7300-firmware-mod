@@ -1,0 +1,22 @@
+name: Feature request
+description: Suggest a new decode, UI, logging, or workflow feature.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem or use case
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposed behavior
+    validations:
+      required: true
+  - type: textarea
+    id: scope
+    attributes:
+      label: Compatibility and safety considerations
+      description: Mention CW/FT8 isolation, USB-D transmit requirements, and UI impact.
