@@ -3232,10 +3232,6 @@ static int tx_arm(void)
         if ((int)(slot & 1u) != g_tx_parity)
             slot++;
         boundary = slot * period;
-        if (boundary - radio_now < 900u) {
-            slot += 2u;
-            boundary = slot * period;
-        }
     }
     uint32_t now = hb_millis();
     uint32_t delta = boundary > radio_now ? boundary - radio_now : 0u;
