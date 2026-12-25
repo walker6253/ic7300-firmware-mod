@@ -182,6 +182,9 @@ static monitor_config_t g_cfg = {
 };
 
 static int16_t g_in[2048];
+/* Large enough to drain a full 90 ms decode-slice burst (~1080 samples)
+ * in one pass so RX audio can never accumulate stale backlog. */
+static int16_t g_rx_buf[8192];
 static float g_fbuf[2048];
 static unsigned g_fill;
 static unsigned g_slots;
@@ -233,6 +236,7 @@ static int g_rtc_valid;
 static int g_rtc_ready;
 static int g_capture_active;
 static unsigned g_capture_slot;
+static uint32_t g_capture_start_tick;
 static uint32_t g_last_slot_check_ms;
 static uint8_t g_key_shadow[FW_FP_KEYS_LAST - FW_FP_KEYS_FIRST + 1];
 static uint8_t g_multi_seen;
@@ -645,6 +649,12 @@ static unsigned early_finish_blocks(void)
 {
     return g_ft4 ? (unsigned)(FT4_NN + EARLY_DECODE_EXTRA_FT4)
                  : (unsigned)(FT8_NN + EARLY_DECODE_EXTRA_FT8);
+}
+
+static uint32_t early_finish_ms(void)
+{
+    return g_ft4 ? (uint32_t)(FT4_NN + EARLY_DECODE_EXTRA_FT4) * 48u
+                 : (uint32_t)(FT8_NN + EARLY_DECODE_EXTRA_FT8) * 160u;
 }
 
 /* Insert one newly decoded row into the live slot's prefix of the history.
@@ -4892,6 +4902,7 @@ static void capture_start_live(unsigned live_slot)
     g_fill = 0;
     g_capture_slot = live_slot;
     g_capture_active = 1;
+    g_capture_start_tick = hb_millis();
 }
 
 static void slot_capture_tick(uint32_t now, uint32_t *last_draw)
@@ -4948,12 +4959,11 @@ int main(void)
     uint32_t last_draw = 0;
 
     for (;;) {
-        int16_t in[240];
-        int n = hb_audio_read(in, 240);
+        int n = hb_audio_read(g_rx_buf, (int)(sizeof(g_rx_buf) / sizeof(g_rx_buf[0])));
         if (n > 0 && g_capture_active) {
             int finish_early = 0;
             for (int i = 0; i < n; i++) {
-                g_in[g_fill++] = in[i];
+                g_in[g_fill++] = g_rx_buf[i];
                 if (g_fill >= (unsigned)g_mon.block_size) {
                     for (int j = 0; j < g_mon.block_size; j++)
                         g_fbuf[j] = (float)g_in[j] / 32768.0f;
@@ -4962,7 +4972,12 @@ int main(void)
                     memmove(g_in, g_in + g_mon.block_size,
                             (g_fill - (unsigned)g_mon.block_size) * sizeof(g_in[0]));
                     g_fill -= (unsigned)g_mon.block_size;
-                    if (g_mon.wf.num_blocks >= (int)early_finish_blocks())
+                    /* Both enough waterfall blocks and enough wall time must
+                     * have elapsed, so a drain burst can never finish the
+                     * slot several seconds early. */
+                    if (g_mon.wf.num_blocks >= (int)early_finish_blocks() &&
+                        (uint32_t)(hb_millis() - g_capture_start_tick) >=
+                            early_finish_ms())
                         finish_early = 1;
                 }
             }
