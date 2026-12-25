@@ -86,6 +86,8 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
   - 按 `REPLY / 回应` 直接进入发射状态（AUTO 开启时进入自动通联），无需再按 `SEND`。
   - 只要解码报文里含有有效呼号即可回应，不再限于 CQ：点名本台的报文按当前 QSO
     阶段续接；旁听到的其他电台通联或 CQ 则以本台网格重新呼叫该台。
+  - 已有发射任务时再选另一个呼号按 `REPLY / 回应`，会立即用新目标替换发射页内容，
+    取消旧发射/排队；若旧发射正在释放，释放完成后自动启动新目标。
   - `CLEAR` 立即清空当前守听解码列表，不影响发送列表和 SD 卡日志。
 - 发射页右侧：`SEND/STOP`、`AUTO`、`START CQ / 发起CQ`、`TX LIST`、`BACK`。
   `START CQ` 在自动或手动模式下都会退出当前目标、保留当前模式，并把发射报文改为

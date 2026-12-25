@@ -224,6 +224,7 @@ static int g_tx_key_force;
 static int g_tx_key_release_wait;
 static uint32_t g_tx_key_release_at;
 static int g_tx_stop_requested;
+static int g_tx_start_pending;
 static int g_edit_parent = PAGE_MENU;
 static int g_menu_parent = PAGE_LIST;
 static unsigned g_menu_page;
@@ -3404,6 +3405,10 @@ static void tx_service(uint32_t now)
 {
     if (g_tx_state == TX_IDLE) {
         g_tx_key_force = 0;
+        if (g_tx_start_pending && !g_auto_enabled) {
+            g_tx_start_pending = 0;
+            (void)manual_send_start();
+        }
         return;
     }
 
@@ -3622,6 +3627,7 @@ static void auto_disable(int stop_tx)
 {
     g_auto_enabled = 0;
     g_manual_loop = 0;
+    g_tx_start_pending = 0;
     g_cq_session = 0;
     cq_queue_clear();
     auto_clear_target();
@@ -3645,6 +3651,7 @@ static int manual_send_start(void)
 {
     if (g_tx_state != TX_IDLE)
         return 0;
+    g_tx_start_pending = 0;
     if (g_tx_kind == TX_KIND_CQ) {
         cq_queue_clear();
         g_cq_session = 1;
@@ -4140,6 +4147,7 @@ static void tx_start_cq_mode(void)
     }
     if (g_tx_state != TX_IDLE)
         tx_request_stop(TX_MSG_CANCELED);
+    g_tx_start_pending = 0;
     auto_clear_target();
     cq_queue_clear();
     g_cq_session = 1;
@@ -4179,6 +4187,7 @@ static void sent_reply_selected(void)
 
     /* An explicit REPLY from the TX list overrides any CQ pileup or
      * current target and starts the reply immediately. */
+    g_tx_start_pending = 0;
     g_auto_pending = 0;
     g_auto_tx_inflight = 0;
     g_manual_loop = 0;
@@ -4198,6 +4207,8 @@ static void sent_reply_selected(void)
         auto_begin_prepared_target(1);
     else if (g_tx_state == TX_IDLE)
         (void)manual_send_start();
+    else
+        g_tx_start_pending = 1;
 }
 
 static void format_uint(char *dst, unsigned v)
@@ -4548,30 +4559,45 @@ static void draw_panel(hb_canvas *c)
     draw_qso_toast(c);
 }
 
+/* Explicit REPLY on a selected listening row: load this target into the TX
+ * page immediately, replacing any current transmission/target. */
+static void reply_selected_row(int row)
+{
+    if (row < 0)
+        return;
+    if (!tx_prepare_from_row_ex(row, 1))
+        return;
+    g_tx_start_pending = 0;
+    g_auto_pending = 0;
+    g_auto_tx_inflight = 0;
+    g_manual_loop = 0;
+    g_cq_session = 0;
+    cq_queue_clear();
+    auto_clear_target();
+    if (g_tx_state != TX_IDLE)
+        tx_request_stop(TX_MSG_CANCELED);
+    if (g_auto_enabled)
+        auto_begin_prepared_target(1);
+    else if (g_tx_state == TX_IDLE)
+        (void)manual_send_start();
+    else
+        g_tx_start_pending = 1;
+}
+
 static void handle_list_touch(int x, int y)
 {
     if (x >= RAIL_X && x < RAIL_X + RAIL_W) {
         if (y >= LIST_HEADER_TOP && y < LIST_HEADER_TOP + KEY_H) {
-            if (g_tx_state != TX_IDLE) {
-                /* The CALL page is also the operator's TX control page;
-                 * opening it must not cut an active transmission. */
+            int row = selected_row_index();
+            if (row >= 0) {
+                /* REPLY explicitly switches to the selected station. */
+                reply_selected_row(row);
+            } else if (g_tx_state != TX_IDLE) {
+                /* Plain CALL opens the TX control page without cutting an
+                 * active transmission when no row is selected. */
                 g_page = PAGE_TX;
             } else {
-                int row = selected_row_index();
-                if (row >= 0) {
-                    if (tx_prepare_from_row_ex(row, 1)) {
-                        if (g_auto_enabled) {
-                            g_cq_session = 0;
-                            cq_queue_clear();
-                            auto_clear_target();
-                            auto_begin_prepared_target(1);
-                        } else {
-                            (void)manual_send_start();
-                        }
-                    }
-                } else {
-                    tx_prepare_cq();
-                }
+                tx_prepare_cq();
             }
         } else if (y >= LIST_HEADER_TOP + KEY_H + 3 &&
                    y < LIST_HEADER_TOP + KEY_H + 3 + KEY_H) {
@@ -4828,6 +4854,7 @@ static void handle_tx_touch(int x, int y)
                 g_auto_pending = 0;
                 g_auto_tx_inflight = 0;
                 g_manual_loop = 0;
+                g_tx_start_pending = 0;
                 g_cq_session = 0;
                 cq_queue_clear();
                 auto_clear_target();
