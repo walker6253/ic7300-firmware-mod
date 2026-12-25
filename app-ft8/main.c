@@ -80,6 +80,7 @@ char *strcpy(char *dst, const char *src);
 #define REPLY_FAIL_MAX_DEFAULT 3
 #define REPLY_FAIL_MAX_LIMIT   99
 #define REPLY_FAIL_WAIT_GRACE_MS 500u
+#define CQ_QUEUE_MAX        16
 #define TX_KEY_RETRY_MS     250u
 #define TX_KEY_HOLD_MS      400u
 #define TX_KEY_GIVEUP_MS    2000u
@@ -258,6 +259,11 @@ static uint32_t g_reply_fail_at;
 static char g_auto_target[12];
 static char g_auto_done[AUTO_MAX_DONE][12];
 static unsigned g_auto_done_next;
+static int g_cq_session;
+static int g_cq_force_next;
+static uint32_t g_cq_session_serial;
+static char g_cq_queue[CQ_QUEUE_MAX][12];
+static unsigned g_cq_queue_count;
 static uint32_t g_row_serial;
 static uint32_t g_row_stamp[MAX_ROWS];
 static uint32_t g_auto_seen_serial;
@@ -512,7 +518,7 @@ static void sent_log_incoming(const ftx_row_t *row)
     if (strncmp(row->text, g_my_call, own) || row->text[own] != ' ')
         return;
     const char *sender = row->text + row->flag - 1;
-    if (g_auto_active && g_auto_target[0]) {
+    if (g_auto_active && g_auto_target[0] && !g_cq_session) {
         size_t target = strlen(g_auto_target);
         if (strncmp(sender, g_auto_target, target) ||
             (sender[target] && sender[target] != ' '))
@@ -1580,6 +1586,17 @@ static void sent_page_range(unsigned *first, unsigned *show)
     *show = remaining > PAGE_ROWS ? PAGE_ROWS : remaining;
 }
 
+static int sent_reply_ready(void)
+{
+    unsigned first, show;
+    sent_page_range(&first, &show);
+    if (g_sent_selected < 0 || g_sent_selected >= (int)show)
+        return 0;
+    const ftx_sent_row_t *row =
+        &g_sent_rows[first + (unsigned)g_sent_selected];
+    return row->kind == SENT_INCOMING && row->flag && row->text[0];
+}
+
 static void sent_select_step(int direction)
 {
     if (g_page != PAGE_SENT || !direction)
@@ -1662,7 +1679,13 @@ static void draw_sent_list(hb_canvas *c)
                          y, (int)r == g_sent_selected);
     }
 
-    int back_y = LIST_HEADER_TOP;
+    /* REPLY sits directly above BACK; touching a gold incoming row (or
+     * selecting it with MULTI) chooses the station to answer. */
+    int reply_y = LIST_HEADER_TOP;
+    draw_key(c, RAIL_X, reply_y, RAIL_W, KEY_H, 0);
+    utf8_key_label(c, RAIL_X, reply_y, RAIL_W, tr("REPLY", "回应"),
+                   !sent_reply_ready());
+    int back_y = reply_y + KEY_H + 3;
     draw_key(c, RAIL_X, back_y, RAIL_W, KEY_H, 0);
     utf8_key_label(c, RAIL_X, back_y, RAIL_W, tr("BACK", "返回"), 0);
     int clear_y = back_y + KEY_H + 3;
@@ -2004,15 +2027,9 @@ static void tx_prepare_cq(void)
     g_page = PAGE_TX;
 }
 
-static int tx_prepare_from_row_ex(int index, int open_tx)
+static int tx_prepare_from_ftx_row(const ftx_row_t *row, int open_tx)
 {
-    if (index < 0 || index >= (int)g_row_count) {
-        g_tx_status = TX_MSG_BAD_ROW;
-        g_notice_until = hb_millis() + 2500u;
-        return 0;
-    }
-    const ftx_row_t *row = &g_rows[index];
-    if (!row->flag) {
+    if (!row || !row->flag) {
         g_tx_status = TX_MSG_BAD_ROW;
         g_notice_until = hb_millis() + 2500u;
         return 0;
@@ -2067,11 +2084,24 @@ static int tx_prepare_from_row_ex(int index, int open_tx)
     g_tx_tone = row->hz >= 200 && row->hz <= 2800 ? row->hz : g_tx_hz;
     g_tx_status = TX_MSG_NONE;
     tx_refresh_draft();
-    if (open_tx)
-        g_tx_selected_row = index;
-    if (open_tx)
+    if (open_tx) {
+        g_tx_selected_row = -1;
         g_page = PAGE_TX;
+    }
     return 1;
+}
+
+static int tx_prepare_from_row_ex(int index, int open_tx)
+{
+    if (index < 0 || index >= (int)g_row_count) {
+        g_tx_status = TX_MSG_BAD_ROW;
+        g_notice_until = hb_millis() + 2500u;
+        return 0;
+    }
+    int ok = tx_prepare_from_ftx_row(&g_rows[index], open_tx);
+    if (ok && open_tx)
+        g_tx_selected_row = index;
+    return ok;
 }
 
 static void tx_prepare_from_row(int index)
@@ -3331,9 +3361,47 @@ static void tx_service(uint32_t now)
 
 /* ---- FT8/FT4 automatic station ------------------------------------------ */
 
+static void cq_queue_clear(void)
+{
+    g_cq_queue_count = 0;
+}
+
+static int cq_queue_has(const char *call)
+{
+    for (unsigned i = 0; i < g_cq_queue_count; i++) {
+        if (!strcmp(g_cq_queue[i], call))
+            return 1;
+    }
+    return 0;
+}
+
+static void cq_queue_push(const char *call)
+{
+    if (!call || !call[0] || !strcmp(call, g_my_call))
+        return;
+    if (cq_queue_has(call) || g_cq_queue_count >= CQ_QUEUE_MAX)
+        return;
+    strcpy(g_cq_queue[g_cq_queue_count++], call);
+}
+
+static void cq_queue_remove(const char *call)
+{
+    if (!call || !call[0])
+        return;
+    for (unsigned i = 0; i < g_cq_queue_count; i++) {
+        if (strcmp(g_cq_queue[i], call))
+            continue;
+        for (unsigned j = i + 1; j < g_cq_queue_count; j++)
+            strcpy(g_cq_queue[j - 1], g_cq_queue[j]);
+        g_cq_queue_count--;
+        return;
+    }
+}
+
 static void auto_clear_target(void)
 {
     g_auto_active = 0;
+    g_cq_force_next = 0;
     g_auto_user_selected = 0;
     g_auto_pending = 0;
     g_auto_tx_inflight = 0;
@@ -3350,6 +3418,8 @@ static void auto_disable(int stop_tx)
 {
     g_auto_enabled = 0;
     g_manual_loop = 0;
+    g_cq_session = 0;
+    cq_queue_clear();
     auto_clear_target();
     if (stop_tx && g_tx_state != TX_IDLE)
         tx_request_stop(TX_MSG_CANCELED);
@@ -3359,6 +3429,10 @@ static void auto_on_rows_cleared(void)
 {
     memset(g_auto_done, 0, sizeof(g_auto_done));
     g_auto_done_next = 0;
+    if (g_cq_session) {
+        cq_queue_clear();
+        g_cq_session_serial = g_row_serial;
+    }
     g_auto_seen_serial = g_row_serial;
     g_auto_seen_selected = -1;
 }
@@ -3367,6 +3441,14 @@ static int manual_send_start(void)
 {
     if (g_tx_state != TX_IDLE)
         return 0;
+    if (g_tx_kind == TX_KIND_CQ) {
+        cq_queue_clear();
+        g_cq_session = 1;
+        g_cq_session_serial = g_row_serial;
+    } else {
+        g_cq_session = 0;
+        cq_queue_clear();
+    }
     if (!g_auto_enabled) {
         g_manual_loop = 1;
         g_auto_pending = 0;
@@ -3375,6 +3457,8 @@ static int manual_send_start(void)
         g_auto_attempts = 0;
         auto_clear_target();
     }
+    if (g_tx_kind == TX_KIND_CQ)
+        g_cq_force_next = 1;
     if (g_tx_kind != TX_KIND_CQ && call_valid(g_tx_partner)) {
         int fresh = !g_auto_active || !g_qso_meta_active ||
                     strcmp(g_auto_target, g_tx_partner);
@@ -3465,6 +3549,10 @@ static void auto_cancel_wait(void)
 
 static int auto_start_from_row(int index, int user_selected)
 {
+    if (user_selected) {
+        g_cq_session = 0;
+        cq_queue_clear();
+    }
     if (g_tx_state != TX_IDLE) {
         auto_cancel_wait();
         if (g_tx_state != TX_IDLE)
@@ -3487,6 +3575,57 @@ static int auto_start_from_row(int index, int user_selected)
     return 1;
 }
 
+/* Pop the next station that answered our CQ and start its QSO.  The row
+ * list still holds every decoded message of the current CQ session, so the
+ * freshest usable message addressed to us from that call is used. */
+static int auto_start_next_cq_target(void)
+{
+    while (g_cq_queue_count) {
+        char who[12];
+        strcpy(who, g_cq_queue[0]);
+        for (unsigned j = 1; j < g_cq_queue_count; j++)
+            strcpy(g_cq_queue[j - 1], g_cq_queue[j]);
+        g_cq_queue_count--;
+        if (auto_done_has(who) || !strcmp(who, g_my_call))
+            continue;
+        for (unsigned i = 0; i < g_row_count; i++) {
+            if (g_row_stamp[i] <= g_cq_session_serial)
+                continue;
+            const ftx_row_t *row = &g_rows[i];
+            char pwho[12], extra[20];
+            int to_me, is_cq;
+            if (!auto_parse_row(row, pwho, sizeof(pwho), extra,
+                                sizeof(extra), &to_me, &is_cq))
+                continue;
+            if (!to_me || strcmp(pwho, who))
+                continue;
+            if (auto_next_kind(extra, to_me, is_cq) < 0)
+                continue;
+            if (!auto_start_from_row((int)i, 0))
+                break;
+            g_manual_loop = 1;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* All queued callers have been worked (or none answered): go back to
+ * sending our own CQ without disturbing the operator's current page. */
+static void cq_session_resume_cq(void)
+{
+    int saved_page = g_page;
+    auto_clear_target();
+    tx_prepare_cq();
+    if (g_tx_kind == TX_KIND_CQ && g_tx_msg[0])
+        g_page = saved_page;
+    g_manual_loop = 1;
+    g_auto_pending = 1;
+    g_auto_tx_inflight = 0;
+    g_auto_seen_serial = g_row_serial;
+    g_auto_seen_selected = -1;
+}
+
 static void auto_end_target(int mark_done)
 {
     char target[12];
@@ -3498,6 +3637,19 @@ static void auto_end_target(int mark_done)
     auto_clear_target();
     g_manual_loop = 0;
     g_tx_selected_row = -1;
+    if (!mark_done) {
+        if (g_cq_session) {
+            g_cq_session = 0;
+            cq_queue_clear();
+        }
+        return;
+    }
+    if (!g_cq_session)
+        return;
+    cq_queue_remove(target);
+    if (auto_start_next_cq_target())
+        return;
+    cq_session_resume_cq();
 }
 
 static void auto_arm_pending(void)
@@ -3543,6 +3695,7 @@ static void auto_process_new_rows(void)
     int best = -1;
     int best_kind = -1;
     int best_prio = 0;
+    int partner_done = 0;
 
     /* Newest inserts go to index 0.  Walk the new prefix oldest-to-newest
      * so a later directed reply can supersede an older CQ in one batch. */
@@ -3557,15 +3710,23 @@ static void auto_process_new_rows(void)
             continue;
 
         if (g_auto_active) {
-            if (strcmp(who, g_auto_target))
+            if (strcmp(who, g_auto_target)) {
+                /* Another station answering our CQ while the current QSO
+                 * is running: remember it for the next QSO. */
+                if (g_cq_session && to_me && !auto_done_has(who) &&
+                    auto_next_kind(extra, to_me, is_cq) >= 0)
+                    cq_queue_push(who);
+                continue;
+            }
+            if (partner_done)
                 continue;
             qso_meta_note_incoming(extra);
             if (to_me && !strcmp(extra, "73")) {
-                auto_cancel_wait();
-                g_tx_status = TX_MSG_DONE;
-                g_auto_seen_serial = g_row_serial;
-                auto_end_target(1);
-                return;
+                /* Defer ending until the rest of this decode batch has been
+                 * scanned, so waiting callers are queued before the next
+                 * target is picked. */
+                partner_done = 1;
+                continue;
             }
             int next = auto_next_kind(extra, to_me, is_cq);
             if (next > g_tx_kind && next > best_kind) {
@@ -3584,6 +3745,13 @@ static void auto_process_new_rows(void)
             int next = auto_next_kind(extra, to_me, is_cq);
             if (next < 0)
                 continue;
+            if (g_cq_session && to_me) {
+                cq_queue_push(who);
+                /* START CQ / manual CQ send: let the armed CQ go out
+                 * first; replies are queued and worked right after. */
+                if (g_cq_force_next)
+                    continue;
+            }
             int prio = to_me ? 2 : 1;
             if (prio >= best_prio) {
                 best = i;
@@ -3593,12 +3761,19 @@ static void auto_process_new_rows(void)
         }
     }
     g_auto_seen_serial = g_row_serial;
+    if (partner_done) {
+        auto_cancel_wait();
+        g_tx_status = TX_MSG_DONE;
+        auto_end_target(1);
+        return;
+    }
     if (best < 0)
         return;
     if (g_auto_active) {
         auto_advance_from_row(best);
-    } else {
-        auto_start_from_row(best, 0);
+    } else if (auto_start_from_row(best, 0)) {
+        if (g_cq_session && g_auto_target[0])
+            cq_queue_remove(g_auto_target);
     }
 }
 
@@ -3656,11 +3831,16 @@ static void auto_service(uint32_t now)
             auto_end_target(0);
             return;
         }
+        if (kind == TX_KIND_CQ)
+            g_cq_force_next = 0;
         g_auto_attempts++;
         if (kind == TX_KIND_73) {
             auto_end_target(1);
             return;
         }
+        if (kind == TX_KIND_CQ && g_cq_session && g_cq_queue_count &&
+            auto_start_next_cq_target())
+            return;
         if (kind != TX_KIND_CQ && g_reply_fail_max > 0 &&
             g_auto_attempts >= (unsigned)g_reply_fail_max) {
             /* Give the partner one full opposite slot plus decode grace
@@ -3683,6 +3863,8 @@ static void auto_service(uint32_t now)
     if (g_reply_waiting_fail && g_tx_state == TX_IDLE &&
         (int32_t)(now - g_reply_fail_at) >= 0) {
         g_reply_waiting_fail = 0;
+        if (g_cq_session && auto_start_next_cq_target())
+            return;
         if (g_cq_after_fail) {
             tx_start_cq_mode();
         } else {
@@ -3747,6 +3929,10 @@ static void tx_start_cq_mode(void)
     if (g_tx_state != TX_IDLE)
         tx_request_stop(TX_MSG_CANCELED);
     auto_clear_target();
+    cq_queue_clear();
+    g_cq_session = 1;
+    g_cq_force_next = 1;
+    g_cq_session_serial = g_row_serial;
     g_selected = -1;
     g_tx_selected_row = -1;
     tx_prepare_cq();
@@ -3754,6 +3940,57 @@ static void tx_start_cq_mode(void)
     g_auto_pending = 1;
     g_auto_seen_serial = g_row_serial;
     g_auto_seen_selected = -1;
+}
+
+/* REPLY button on the TX list: answer the selected incoming message. */
+static void sent_reply_selected(void)
+{
+    if (!sent_reply_ready())
+        return;
+    unsigned first, show;
+    sent_page_range(&first, &show);
+    const ftx_sent_row_t *s =
+        &g_sent_rows[first + (unsigned)g_sent_selected];
+    ftx_row_t row;
+    memset(&row, 0, sizeof(row));
+    strcpy(row.text, s->text);
+    row.hz = s->hz;
+    row.db = s->db;
+    row.flag = s->flag;
+    row.slot = s->slot;
+    row.km = s->km;
+
+    /* An explicit REPLY from the TX list overrides any CQ pileup or
+     * current target, then prepares the reply draft. */
+    g_auto_pending = 0;
+    g_auto_tx_inflight = 0;
+    g_manual_loop = 0;
+    g_cq_session = 0;
+    cq_queue_clear();
+    auto_clear_target();
+    if (g_tx_state != TX_IDLE)
+        tx_request_stop(TX_MSG_CANCELED);
+
+    if (!tx_prepare_from_ftx_row(&row, 0)) {
+        g_page = PAGE_TX;
+        return;
+    }
+    g_tx_selected_row = -1;
+    g_page = PAGE_TX;
+    if (g_auto_enabled) {
+        /* AUTO armed: choosing a target starts its QSO immediately, the
+         * same as choosing a row on the listening list. */
+        strcpy(g_auto_target, g_tx_partner);
+        g_auto_active = 1;
+        qso_meta_begin(g_auto_target, g_tx_source);
+        g_auto_user_selected = 1;
+        g_auto_pending = 1;
+        g_auto_tx_inflight = 0;
+        g_auto_attempts = 0;
+        g_reply_waiting_fail = 0;
+        g_reply_fail_at = 0;
+        g_auto_seen_serial = g_row_serial;
+    }
 }
 
 static void format_uint(char *dst, unsigned v)
@@ -4059,15 +4296,34 @@ static void handle_list_touch(int x, int y)
 
 static void handle_sent_touch(int x, int y)
 {
-    if (x < RAIL_X || x >= RAIL_X + RAIL_W)
+    if (x >= RAIL_X && x < RAIL_X + RAIL_W) {
+        int reply_y = LIST_HEADER_TOP;
+        if (y >= reply_y && y < reply_y + KEY_H) {
+            if (sent_reply_ready())
+                sent_reply_selected();
+            return;
+        }
+        int back_y = reply_y + KEY_H + 3;
+        if (y >= back_y && y < back_y + KEY_H) {
+            g_page = PAGE_TX;
+        } else {
+            int clear_y = back_y + KEY_H + 3;
+            if (y >= clear_y && y < clear_y + KEY_H) {
+                sent_clear();
+            } else if (y >= TOP + 151 && y < TOP + 151 + KEY_H) {
+                menu_open(PAGE_SENT);
+            }
+        }
         return;
-    if (y >= LIST_HEADER_TOP && y < LIST_HEADER_TOP + KEY_H) {
-        g_page = PAGE_TX;
-    } else if (y >= LIST_HEADER_TOP + KEY_H + 3 &&
-               y < LIST_HEADER_TOP + KEY_H + 3 + KEY_H) {
-        sent_clear();
-    } else if (y >= TOP + 151 && y < TOP + 151 + KEY_H) {
-        menu_open(PAGE_SENT);
+    }
+    if (x < COL_RIGHT && y >= LIST_TOP) {
+        int r = (y - LIST_TOP) / ROW_H;
+        if (r >= 0 && r < PAGE_ROWS) {
+            unsigned first, show;
+            sent_page_range(&first, &show);
+            g_sent_selected =
+                (g_sent_selected == r) ? -1 : (r < (int)show ? r : -1);
+        }
     }
 }
 
@@ -4267,6 +4523,8 @@ static void handle_tx_touch(int x, int y)
                 g_auto_pending = 0;
                 g_auto_tx_inflight = 0;
                 g_manual_loop = 0;
+                g_cq_session = 0;
+                cq_queue_clear();
                 auto_clear_target();
                 tx_request_stop(TX_MSG_CANCELED);
             } else {

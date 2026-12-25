@@ -79,9 +79,14 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
   - `CLEAR` 立即清空当前守听解码列表，不影响发送列表和 SD 卡日志。
 - 发射页右侧：`SEND/STOP`、`AUTO`、`START CQ / 发起CQ`、`TX LIST`、`BACK`。
   `START CQ` 在自动或手动模式下都会退出当前目标、保留当前模式，并把发射报文改为
-  `CQ <MYCALL> <MYGRID>`。
+  `CQ <MYCALL> <MYGRID>`；若当前有正在进行的通联或排队等待回复的电台，会一并放弃，
+  下一次发射固定为本台 CQ。等待发射期间收到的回复先排队，CQ 发出后再逐个通联。
+- 主动 CQ 后若有多台同时回复，会按收到顺序逐个完成通联；完成一个后自动进入下一个，
+  全部处理完再继续发送本台 CQ。
 - 发送列表：本台主动 CQ 和回复显示为红色，对方点名本台的回复显示为金色；右侧
-  `BACK` 返回发射页，`CLEAR` 清空发送列表。
+  `REPLY / 回应`（位于 `BACK` 上方）回应选中记录，`BACK` 返回发射页，`CLEAR` 清空
+  发送列表。可用 `MULTI` 或直接触屏选中一条金色记录，按 `REPLY / 回应` 生成回复；
+  AUTO 开启时直接进入自动通联，关闭时进入发射页等待 `SEND`。
 - 设置菜单共 10 项、每页 6 项、每行 30 px；旋转 `MULTI` 可逐行移动并在页首/页尾
   自动翻页。支持 `MY CALL`、`MY GRID`、`TX SLOT`、`TX TONE`、`LANGUAGE`、
   `CQ FILTER`、`FT MODE`、`DISTANCE`、`REPLY FAIL MAX`、
