@@ -229,6 +229,9 @@ static unsigned g_menu_page;
 static int g_menu_selected = -1;
 static unsigned g_tx_sent_snapshot;
 static uint32_t g_notice_until;
+static uint32_t g_qso_toast_until;
+static unsigned g_qso_toast_hour, g_qso_toast_minute;
+static char g_qso_toast_call[12];
 static uint32_t g_app_start_ms;
 static uint32_t g_rtc_anchor_ms;
 static uint32_t g_rtc_day_base;
@@ -2754,6 +2757,25 @@ static int qso_log_append_sd(const char *line, uint32_t len)
     return 0;
 }
 
+static void qso_toast_notify(const char *call, unsigned fallback_hour,
+                             unsigned fallback_minute)
+{
+    unsigned hour = fallback_hour;
+    unsigned minute = fallback_minute;
+    uint8_t now[7];
+    fw_rtc_snapshot(now);
+    if (now[1] >= 1 && now[1] <= 12 && now[2] >= 1 && now[2] <= 31 &&
+        now[4] < 24 && now[5] < 60) {
+        hour = now[4];
+        minute = now[5];
+    }
+    qso_copy_field(g_qso_toast_call, sizeof(g_qso_toast_call),
+                   call ? call : "");
+    g_qso_toast_hour = hour % 24u;
+    g_qso_toast_minute = minute % 60u;
+    g_qso_toast_until = hb_millis() + 3000u;
+}
+
 static void qso_log_commit_current(void)
 {
     if (!g_qso_meta_active || !call_valid(g_auto_target))
@@ -2810,6 +2832,7 @@ static void qso_log_commit_current(void)
     qso_log_append_sd(out, out_len);
     qso_log_add_memory(&rec);
     qso_log_sort();
+    qso_toast_notify(rec.dx_call, rec.hour, rec.minute);
 }
 
 static void qso_page_range(unsigned *first, unsigned *show)
@@ -4263,6 +4286,50 @@ static void draw_tx_page(hb_canvas *c)
     utf8_key_label(c, RAIL_X, back_y, RAIL_W, tr("BACK", "返回"), 0);
 }
 
+static void draw_qso_toast(hb_canvas *c)
+{
+    if (!g_qso_toast_until)
+        return;
+    if ((int32_t)(g_qso_toast_until - hb_millis()) <= 0) {
+        g_qso_toast_until = 0;
+        return;
+    }
+    const int w = 268, h = 64;
+    int x = (COL_RIGHT - w) / 2;
+    int y = 104;
+    uint16_t white = HB_RGB(247, 247, 247);
+    uint16_t yellow = HB_RGB(247, 215, 148);
+    uint16_t green = HB_RGB(123, 247, 148);
+    uint16_t dark = HB_RGB(16, 31, 42);
+    fill_rect(c, x - 2, y - 2, w + 4, h + 4, green);
+    fill_rect(c, x, y, w, h, dark);
+
+    char hh[4], mm[4];
+    hh[0] = (char)('0' + (g_qso_toast_hour / 10u) % 10u);
+    hh[1] = (char)('0' + g_qso_toast_hour % 10u);
+    hh[2] = 0;
+    mm[0] = (char)('0' + (g_qso_toast_minute / 10u) % 10u);
+    mm[1] = (char)('0' + g_qso_toast_minute % 10u);
+    mm[2] = 0;
+    int wh = ascii_text_width(hh);
+    int wm = ascii_text_width(mm);
+    int wc = ascii_text_width(g_qso_toast_call);
+    int time_w = wh + 4 + wm;
+    int line_w = time_w + 10 + wc;
+    int tx = x + (w - line_w) / 2;
+    int ty = y + 12;
+    draw_tile_text(c, tx, ty, hh, yellow, x + w - 4);
+    fill_rect(c, tx + wh + 1, ty + 4, 2, 2, yellow);
+    fill_rect(c, tx + wh + 1, ty + 9, 2, 2, yellow);
+    draw_tile_text(c, tx + wh + 4, ty, mm, yellow, x + w - 4);
+    draw_tile_text(c, tx + time_w + 10, ty, g_qso_toast_call, white,
+                   x + w - 4);
+
+    const char *msg = tr("QSO COMPLETED", "完成了一次QSO");
+    int mw = (int)utf8_text_width(msg);
+    draw_utf8_text(c, x + (w - mw) / 2, y + 37, msg, green, x + w - 4);
+}
+
 static void draw_panel(hb_canvas *c)
 {
     if (g_page == PAGE_MENU)
@@ -4279,6 +4346,7 @@ static void draw_panel(hb_canvas *c)
         draw_qso_log(c);
     else
         draw_list(c);
+    draw_qso_toast(c);
 }
 
 static void handle_list_touch(int x, int y)

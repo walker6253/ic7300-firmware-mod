@@ -71,6 +71,8 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
 - 回复他人时可设置连续失败上限（默认 3 次）。达到上限后，自动和手动模式都会停止；
   `CQ AFTER FAIL=YES` 时会清除失败目标并转为持续发送本台 CQ。
 - QSO 状态机支持完整流程：网格交换、信号报告、`R` 报告、`RR73`、`73`。
+- QSO 写入日志后，FT8 界面会弹出 3 秒提示窗，显示完成时刻 `HH:MM`、对方呼号和
+  “完成了一次QSO”（英文界面为 `QSO COMPLETED`）。
 - 切换模式、VFO 或频率会立即中止发射；`CUT`、机身 `EXIT` 和关闭 AUTO 也会安全停发。
 - 释放阶段有超时兜底：重复的模式/频率变化或弹窗不会重置释放计时；PTT 已断开时
   立即回到待机，不会停留在“正在释放”。
