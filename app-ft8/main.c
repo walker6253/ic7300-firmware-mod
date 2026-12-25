@@ -66,6 +66,7 @@ char *strcpy(char *dst, const char *src);
 #define MENU_ROW_H    27
 #define MENU_VISIBLE_ROWS 6
 #define MENU_COUNT    10
+#define MENU_STEP_X   325  /* minus/plus split for numeric stepper rows */
 #define GRID_Y0       151
 #define GRID_STEP_Y   28
 #define GRID_KEY_W    37
@@ -870,6 +871,14 @@ static void draw_utf8_text(hb_canvas *c, int x, int y, const char *s,
             x += 16;
         }
     }
+}
+
+static int ascii_text_width(const char *s)
+{
+    int w = 0;
+    for (const char *p = s; *p; p++)
+        w += (*p == ' ' ? 5 : RX_WIDTH[tile_index(*p)] + 1);
+    return w ? w - 1 : 0;
 }
 
 static void draw_digits(hb_canvas *c, int x, int y, int value, uint16_t color)
@@ -3801,19 +3810,17 @@ static void draw_menu(hb_canvas *c)
         tr("REPLY FAIL MAX", "回复他人失败次数"),
         tr("CQ AFTER FAIL", "失败后继续CQ")
     };
-    char hz_buf[20], fail_buf[20], num[10];
+    char tone_buf[20], fail_buf[10], num[10];
     format_uint(num, g_tx_hz);
-    strcpy(hz_buf, num);
-    strcat(hz_buf, " HZ -/+");
+    strcpy(tone_buf, num);
+    strcat(tone_buf, " HZ");
     format_uint(num, g_reply_fail_max);
-    strcpy(fail_buf, "- ");
-    strcat(fail_buf, num);
-    strcat(fail_buf, " +");
+    strcpy(fail_buf, num);
     const char *values[] = {
         g_my_call[0] ? g_my_call : tr("----", "未设置"),
         g_home_grid[0] ? g_home_grid : tr("----", "未设置"),
         g_tx_pref_parity ? "B" : "A",
-        hz_buf,
+        tone_buf,
         g_lang_zh ? "中文" : "ENGLISH",
         g_cq_only ? tr("CQ ONLY", "仅CQ") : tr("ALL", "全部"),
         g_ft4 ? tr("FT4 RX", "FT4接收") : tr("FT8 RX", "FT8接收"),
@@ -3833,7 +3840,16 @@ static void draw_menu(hb_canvas *c)
                                             : HB_RGB(16, 31, 42));
         fill_rect(c, 4, y + MENU_STEP - 1, COL_RIGHT - 4, 1, HB_RGB(41, 56, 69));
         draw_utf8_text(c, 10, y + 7, titles[i], white, 235);
-        draw_utf8_text(c, 250, y + 7, values[i], value_col, COL_RIGHT - 2);
+        if (i == 3 || i == 8) {
+            /* Stepper rows: minus / value / plus, split at MENU_STEP_X. */
+            draw_utf8_text(c, 254, y + 7, "-", white, 300);
+            int vw = ascii_text_width(values[i]);
+            draw_utf8_text(c, MENU_STEP_X - vw / 2, y + 7, values[i],
+                           value_col, 374);
+            draw_utf8_text(c, 384, y + 7, "+", white, COL_RIGHT - 2);
+        } else {
+            draw_utf8_text(c, 250, y + 7, values[i], value_col, COL_RIGHT - 2);
+        }
     }
 
     int back_y = TOP + 151;
@@ -4112,9 +4128,9 @@ static void handle_menu_touch(int x, int y)
     case 3:
         if (g_tx_state != TX_IDLE)
             break;
-        if (x < 230 && g_tx_hz > 200)
+        if (x < MENU_STEP_X && g_tx_hz > 200)
             g_tx_hz -= 50;
-        else if (x >= 230 && g_tx_hz < 2800)
+        else if (x >= MENU_STEP_X && g_tx_hz < 2800)
             g_tx_hz += 50;
         break;
     case 4:
@@ -4131,9 +4147,9 @@ static void handle_menu_touch(int x, int y)
         recompute_distances();
         break;
     case 8:
-        if (x < 285 && g_reply_fail_max > 1)
+        if (x < MENU_STEP_X && g_reply_fail_max > 1)
             g_reply_fail_max--;
-        else if (x >= 285 && g_reply_fail_max < REPLY_FAIL_MAX_LIMIT)
+        else if (x >= MENU_STEP_X && g_reply_fail_max < REPLY_FAIL_MAX_LIMIT)
             g_reply_fail_max++;
         break;
     case 9:
