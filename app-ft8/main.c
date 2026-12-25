@@ -65,7 +65,7 @@ char *strcpy(char *dst, const char *src);
 #define MENU_STEP     30
 #define MENU_ROW_H    27
 #define MENU_VISIBLE_ROWS 6
-#define MENU_COUNT    8
+#define MENU_COUNT    10
 #define GRID_Y0       151
 #define GRID_STEP_Y   28
 #define GRID_KEY_W    37
@@ -76,6 +76,9 @@ char *strcpy(char *dst, const char *src);
 #define MULTI_VIEW_W  374
 #define QSO_DECODE_GRACE_MS 300u
 #define QSO_LATE_SLOT_MS    320u
+#define REPLY_FAIL_MAX_DEFAULT 3
+#define REPLY_FAIL_MAX_LIMIT   99
+#define REPLY_FAIL_WAIT_GRACE_MS 500u
 #define TX_KEY_RETRY_MS     250u
 #define TX_KEY_HOLD_MS      400u
 #define TX_KEY_GIVEUP_MS    2000u
@@ -247,6 +250,10 @@ static int g_auto_pending;
 static int g_auto_tx_inflight;
 static int g_auto_inflight_kind;
 static unsigned g_auto_attempts;
+static int g_reply_fail_max = REPLY_FAIL_MAX_DEFAULT;
+static int g_cq_after_fail;
+static int g_reply_waiting_fail;
+static uint32_t g_reply_fail_at;
 static char g_auto_target[12];
 static char g_auto_done[AUTO_MAX_DONE][12];
 static unsigned g_auto_done_next;
@@ -357,6 +364,7 @@ static void auto_on_rows_cleared(void);
 static void auto_disable(int stop_tx);
 static void auto_toggle(void);
 static void auto_service(uint32_t now);
+static void tx_start_cq_mode(void);
 static void sent_clear(void);
 static void sent_add(const ftx_row_t *row, int kind);
 static void sent_log_incoming(const ftx_row_t *row);
@@ -2805,6 +2813,7 @@ static const char FT8_CFG_TEMPLATE[] =
     "# TX_SLOT=A or B; TX_TONE=200..2800\r\n"
     "# LANGUAGE=EN or ZH; CQ_FILTER=ALL or CQ\r\n"
     "# FT_MODE=FT8 or FT4; DISTANCE=ON or OFF\r\n"
+    "# REPLY_FAIL_MAX=1..99; CQ_AFTER_FAIL=YES or NO\r\n"
     "MY_CALL=\r\n"
     "MY_GRID=\r\n"
     "TX_SLOT=A\r\n"
@@ -2812,7 +2821,9 @@ static const char FT8_CFG_TEMPLATE[] =
     "LANGUAGE=EN\r\n"
     "CQ_FILTER=ALL\r\n"
     "FT_MODE=FT8\r\n"
-    "DISTANCE=ON\r\n";
+    "DISTANCE=ON\r\n"
+    "REPLY_FAIL_MAX=3\r\n"
+    "CQ_AFTER_FAIL=NO\r\n";
 
 static char *ft8_cfg_trim(char *s)
 {
@@ -2966,6 +2977,21 @@ static void ft8_config_load(void)
                              !strcmp(vu, "FALSE") || !strcmp(vu, "NO") ||
                              ft8_cfg_contains(val, "关"))
                         g_show_distance = 0;
+                } else if (!strcmp(key, "REPLY_FAIL_MAX")) {
+                    int n = qso_parse_int(val);
+                    if (n >= 1 && n <= REPLY_FAIL_MAX_LIMIT)
+                        g_reply_fail_max = n;
+                } else if (!strcmp(key, "CQ_AFTER_FAIL")) {
+                    if (!strcmp(vu, "YES") || !strcmp(vu, "ON") ||
+                        !strcmp(vu, "1") || !strcmp(vu, "TRUE") ||
+                        ft8_cfg_contains(val, "是") ||
+                        ft8_cfg_contains(val, "开"))
+                        g_cq_after_fail = 1;
+                    else if (!strcmp(vu, "NO") || !strcmp(vu, "OFF") ||
+                             !strcmp(vu, "0") || !strcmp(vu, "FALSE") ||
+                             ft8_cfg_contains(val, "否") ||
+                             ft8_cfg_contains(val, "关"))
+                        g_cq_after_fail = 0;
                 }
             }
         }
@@ -3304,6 +3330,8 @@ static void auto_clear_target(void)
     g_auto_tx_inflight = 0;
     g_auto_inflight_kind = 0;
     g_auto_attempts = 0;
+    g_reply_waiting_fail = 0;
+    g_reply_fail_at = 0;
     g_auto_target[0] = 0;
     g_auto_seen_selected = g_selected;
     qso_meta_reset();
@@ -3443,6 +3471,8 @@ static int auto_start_from_row(int index, int user_selected)
     g_auto_pending = 1;
     g_auto_tx_inflight = 0;
     g_auto_attempts = 0;
+    g_reply_waiting_fail = 0;
+    g_reply_fail_at = 0;
     if (user_selected)
         g_auto_seen_selected = g_selected;
     return 1;
@@ -3490,6 +3520,8 @@ static void auto_advance_from_row(int index)
     if (!tx_prepare_from_row_ex(index, 0))
         return;
     g_auto_attempts = 0;
+    g_reply_waiting_fail = 0;
+    g_reply_fail_at = 0;
     g_auto_pending = 1;
 }
 
@@ -3587,7 +3619,6 @@ static void auto_handle_selection(void)
 
 static void auto_service(uint32_t now)
 {
-    (void)now;
     if (!g_auto_enabled && !g_manual_loop) {
         g_auto_seen_selected = g_page == PAGE_LIST ? g_selected : -1;
         return;
@@ -3620,15 +3651,36 @@ static void auto_service(uint32_t now)
             auto_end_target(1);
             return;
         }
-        /* Keep repeating the same CQ / QSO message until the operator
-         * stops it or the partner answers and advances the sequence. */
-        g_auto_pending = 1;
+        if (kind != TX_KIND_CQ && g_reply_fail_max > 0 &&
+            g_auto_attempts >= (unsigned)g_reply_fail_max) {
+            /* Give the partner one full opposite slot plus decode grace
+             * after the final attempt before declaring no reply. */
+            g_auto_pending = 0;
+            g_reply_waiting_fail = 1;
+            g_reply_fail_at = now + slot_period_ms() +
+                              REPLY_FAIL_WAIT_GRACE_MS;
+        } else {
+            /* Keep repeating the same CQ / QSO message until the operator
+             * stops it or the partner answers and advances the sequence. */
+            g_auto_pending = 1;
+        }
     }
 
     if (g_auto_enabled)
         auto_handle_selection();
     if (g_tx_state == TX_IDLE || g_tx_state == TX_WAIT)
         auto_process_new_rows();
+    if (g_reply_waiting_fail && g_tx_state == TX_IDLE &&
+        (int32_t)(now - g_reply_fail_at) >= 0) {
+        g_reply_waiting_fail = 0;
+        if (g_cq_after_fail) {
+            tx_start_cq_mode();
+        } else {
+            auto_disable(0);
+            g_tx_status = TX_MSG_NO_REPLY;
+        }
+        return;
+    }
     if (g_auto_pending && g_tx_state == TX_IDLE)
         auto_arm_pending();
 }
@@ -3670,6 +3722,28 @@ static void auto_toggle(void)
         (void)auto_start_from_row(index, 1);
         g_auto_seen_serial = g_row_serial;
     }
+}
+
+static void tx_start_cq_mode(void)
+{
+    if (!call_valid(g_my_call)) {
+        tx_prepare_cq();
+        return;
+    }
+    if (!grid_valid(g_home_grid) || !g_home_grid[0]) {
+        tx_prepare_cq();
+        return;
+    }
+    if (g_tx_state != TX_IDLE)
+        tx_request_stop(TX_MSG_CANCELED);
+    auto_clear_target();
+    g_selected = -1;
+    g_tx_selected_row = -1;
+    tx_prepare_cq();
+    g_manual_loop = 1;
+    g_auto_pending = 1;
+    g_auto_seen_serial = g_row_serial;
+    g_auto_seen_selected = -1;
 }
 
 static void format_uint(char *dst, unsigned v)
@@ -3723,12 +3797,17 @@ static void draw_menu(hb_canvas *c)
         tr("LANGUAGE", "语言"),
         tr("CQ FILTER", "CQ过滤"),
         tr("FT MODE", "工作模式"),
-        tr("DISTANCE", "距离显示")
+        tr("DISTANCE", "距离显示"),
+        tr("REPLY FAIL MAX", "回复他人失败次数"),
+        tr("CQ AFTER FAIL", "失败后继续CQ")
     };
-    char hz_buf[20], num[10];
+    char hz_buf[20], fail_buf[20], num[10];
     format_uint(num, g_tx_hz);
     strcpy(hz_buf, num);
     strcat(hz_buf, " HZ -/+");
+    format_uint(num, g_reply_fail_max);
+    strcpy(fail_buf, num);
+    strcat(fail_buf, g_lang_zh ? " 次" : " TIMES");
     const char *values[] = {
         g_my_call[0] ? g_my_call : tr("----", "未设置"),
         g_home_grid[0] ? g_home_grid : tr("----", "未设置"),
@@ -3737,7 +3816,9 @@ static void draw_menu(hb_canvas *c)
         g_lang_zh ? "中文" : "ENGLISH",
         g_cq_only ? tr("CQ ONLY", "仅CQ") : tr("ALL", "全部"),
         g_ft4 ? tr("FT4 RX", "FT4接收") : tr("FT8 RX", "FT8接收"),
-        g_show_distance ? tr("ON", "开") : tr("OFF", "关")
+        g_show_distance ? tr("ON", "开") : tr("OFF", "关"),
+        fail_buf,
+        g_cq_after_fail ? tr("YES", "是") : tr("NO", "否")
     };
     unsigned first = g_menu_page * MENU_VISIBLE_ROWS;
     unsigned show = MENU_COUNT - first;
@@ -3883,6 +3964,11 @@ static void draw_tx_page(hb_canvas *c)
     draw_key(c, RAIL_X, key_y, RAIL_W, KEY_H, !g_auto_enabled);
     utf8_key_label(c, RAIL_X, key_y, RAIL_W,
                    tr("AUTO", "自动"), !g_auto_enabled);
+
+    key_y += KEY_H + 3;
+    draw_key(c, RAIL_X, key_y, RAIL_W, KEY_H, 0);
+    utf8_key_label(c, RAIL_X, key_y, RAIL_W,
+                   tr("START CQ", "发起CQ"), 0);
 
     key_y += KEY_H + 3;
     draw_key(c, RAIL_X, key_y, RAIL_W, KEY_H, 0);
@@ -4043,6 +4129,15 @@ static void handle_menu_touch(int x, int y)
         g_show_distance = !g_show_distance;
         recompute_distances();
         break;
+    case 8:
+        if (x < 230 && g_reply_fail_max > 1)
+            g_reply_fail_max--;
+        else if (x >= 230 && g_reply_fail_max < REPLY_FAIL_MAX_LIMIT)
+            g_reply_fail_max++;
+        break;
+    case 9:
+        g_cq_after_fail = !g_cq_after_fail;
+        break;
     }
 }
 
@@ -4169,6 +4264,11 @@ static void handle_tx_touch(int x, int y)
         key_y += KEY_H + 3;
         if (y >= key_y && y < key_y + KEY_H) {
             auto_toggle();
+            return;
+        }
+        key_y += KEY_H + 3;
+        if (y >= key_y && y < key_y + KEY_H) {
+            tx_start_cq_mode();
             return;
         }
         key_y += KEY_H + 3;

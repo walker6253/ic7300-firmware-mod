@@ -51,6 +51,8 @@
 - 手动 `SEND` 会持续重发当前 CQ 或回复，直到收到应答并进入完整 QSO。
 - `AUTO` 可锁定选中呼号，或自动监听新报文并优先应答点名本台的呼叫；开启 AUTO 后
   手动 `SEND` 禁用，关闭 AUTO 后恢复。
+- 回复他人时可设置连续失败上限（默认 3 次）。达到上限后，自动和手动模式都会停止；
+  `CQ AFTER FAIL=YES` 时会清除失败目标并转为持续发送本台 CQ。
 - QSO 状态机支持完整流程：网格交换、信号报告、`R` 报告、`RR73`、`73`。
 - 切换模式、VFO 或频率会立即中止发射；`CUT`、机身 `EXIT` 和关闭 AUTO 也会安全停发。
 
@@ -61,12 +63,15 @@
 - 守听界面右侧：`CALL` / `REPLY`、`LOG`、`CLEAR`、`MENU`。
   - 选中一条守听结果后，`CALL` 变为 `REPLY`。
   - `CLEAR` 立即清空当前守听解码列表，不影响发送列表和 SD 卡日志。
-- 发射页右侧：`SEND/STOP`、`AUTO`、`TX LIST`、`BACK`。
+- 发射页右侧：`SEND/STOP`、`AUTO`、`START CQ / 发起CQ`、`TX LIST`、`BACK`。
+  `START CQ` 在自动或手动模式下都会退出当前目标、保留当前模式，并把发射报文改为
+  `CQ <MYCALL> <MYGRID>`。
 - 发送列表：本台主动 CQ 和回复显示为红色，对方点名本台的回复显示为金色；右侧
   `BACK` 返回发射页，`CLEAR` 清空发送列表。
-- 设置菜单共 8 项、每页 6 项、每行 30 px；旋转 `MULTI` 可逐行移动并在页首/页尾
+- 设置菜单共 10 项、每页 6 项、每行 30 px；旋转 `MULTI` 可逐行移动并在页首/页尾
   自动翻页。支持 `MY CALL`、`MY GRID`、`TX SLOT`、`TX TONE`、`LANGUAGE`、
-  `CQ FILTER`、`FT MODE`、`DISTANCE`。
+  `CQ FILTER`、`FT MODE`、`DISTANCE`、`REPLY FAIL MAX`、
+  `CQ AFTER FAIL`。
 - 在守听列表、发送列表、QSO 日志和设置菜单中旋转 `MULTI` 可移动选中项并自动翻页；
   按下 `MULTI` 时打开原厂 RF POWER / MIC GAIN / COMP / MONITOR 弹窗，此时 FT8 面板
   保留在左侧 374 px 区域，关闭弹窗后恢复全宽。
@@ -97,6 +102,8 @@ LANGUAGE=EN
 CQ_FILTER=ALL
 FT_MODE=FT8
 DISTANCE=ON
+REPLY_FAIL_MAX=3
+CQ_AFTER_FAIL=NO
 ```
 
 | 键 | 说明 |
@@ -109,6 +116,8 @@ DISTANCE=ON
 | `CQ_FILTER` | `ALL` 或 `CQ` |
 | `FT_MODE` | `FT8` 或 `FT4` |
 | `DISTANCE` | `ON` 或 `OFF` |
+| `REPLY_FAIL_MAX` | 连续回复最多发送次数，范围 `1`–`99` |
+| `CQ_AFTER_FAIL` | 回复失败后继续本台 CQ：`YES` 或 `NO` |
 
 每行一个 `KEY=VALUE`；`#` 或 `;` 开头为注释。配置文件启动时读取一次，修改后重新打开
 FT8 App 生效；App 内设置页的修改不会回写配置文件。
@@ -150,6 +159,8 @@ loader 还会在 `MENU > SET > SD Card` 注册 `Homebrew Apps` 页面，扫描
   PCM。PTT 建立后，SSIF 中断按 6 样本块持续填充原厂监听环与 Voice-TX 环。
 - **同步**：进度条、A/B 时隙和 QSO 阶段读取 1.43 RTC 影子，统一按 15 秒或 7.5 秒
   边界对齐；RTC 不可用时回退到启动后的单调时钟。
+- **回复失败判定**：QSO 收到对方下一阶段报文时清零连续计数；达到 `REPLY_FAIL_MAX`
+  后保留一个完整接收时隙和 500 ms 解码宽限，仍未推进才停止或切换到本台 CQ。
 - **持久化**：配置文件和 ADIF 日志通过固件文件 RPC 读写 SD 卡；日志按呼号与日期分文件，
   追加写入，不覆盖既有记录。
 

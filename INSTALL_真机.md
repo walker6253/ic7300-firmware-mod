@@ -89,7 +89,7 @@ Homebrew Apps 列表里。
 1. 进入 **Homebrew Apps → FT8**。
 2. 上半屏仍是电台原厂频率界面；下半屏是 705 式 FT8/FT4 收听页。
 3. 在右下角 **MENU / 菜单** 第二页点 **FT MODE** 可在 FT8 与 FT4 之间切换；
-   设置菜单共 8 项、每页 6 项，每行 30 px 大行距。旋转 **MULTI** 可逐行移动高亮，
+   设置菜单共 10 项、每页 6 项，每行 30 px 大行距。旋转 **MULTI** 可逐行移动高亮，
    到页尾/页首自动翻到下一页/上一页。标题行里的
    `当前页/总页数` 按实际内容计算（空列表 `1/1`，11 条为 `1/2`，不再是固定 `1/10`），
    后面显示当前 A/B 时隙，不需要右侧独立 A/B 按钮。
@@ -140,12 +140,16 @@ Homebrew Apps 列表里。
     不会按键发射。
 14. 点右下角 `MENU / 菜单`，检查 `MY CALL`、`MY GRID`、`TX SLOT`、`TX TONE`。
     第一页还有 `LANGUAGE`、`CQ FILTER`，旋转 MULTI 向下会翻到第二页的
-    `FT MODE`、`DISTANCE`。`MY CALL` 启动时会先读取电台原生呼号设置，也可以直接
+    `FT MODE`、`DISTANCE`、`REPLY FAIL MAX / 回复他人失败次数`、
+    `CQ AFTER FAIL / 失败后继续CQ`。点失败次数行左侧减 1、右侧加 1（范围 1–99）；
+    点最后一行切换“是/否”。`MY CALL` 启动时会先读取电台原生呼号设置，也可以直接
     在 App 的 4×9 键盘里输入。
 15. 在列表里点一条解码结果选中它（不选则发本台 CQ），右侧 `CALL` 会变成
     `REPLY / 回应`，点它打开发射页。发射页右侧按钮与标题行对齐，依次为
-    `SEND/CUT/STOP`、`AUTO`、`TX LIST`、`BACK`；原来的 `SLOT A/B`、`HZ -`、
-    `HZ +` 已移除。
+    `SEND/CUT/STOP`、`AUTO`、`START CQ / 发起CQ`、`TX LIST`、`BACK`；
+    原来的 `SLOT A/B`、`HZ -`、`HZ +` 已移除。无论当前是自动还是手动模式，
+    点 `START CQ / 发起CQ` 都会清除当前目标，并把发射报文改为本台
+    `CQ <MYCALL> <MYGRID>`。
     选行时会自动生成对应草稿：对方 CQ 应答本方网格、网格应答 `+/-xx`、
     `+/-xx` 应答 `R+/-xx`、`Rxx` 应答 `RR73`、`RR73/RRR` 应答 `73`。
     打开草稿页不会自动发射。
@@ -157,8 +161,9 @@ Homebrew Apps 列表里。
       发送 `RR73` 后会继续守住目标直到收到对方最终 `73`（若对方先发 `RR73`，
       本台会发送 `73` 后结束）。手动 `SEND` 与 AUTO 使用同一套完整通联状态机。
       若没选呼号，就监听新解码并优先应答点名本台的报文，其次新 CQ。
-      App 不再按“最多 3 次”自行放弃，也不会在通联完成后自动关闭 `AUTO`；
-      只有关闭 `AUTO / 自动`（或 `CUT`/`EXIT` 及模式/频率安全条件）才停止循环。
+      回复他人时，连续发送达到 `REPLY FAIL MAX` 次且仍没有收到对方下一阶段报文，
+      自动和手动模式都会停止。若 `CQ AFTER FAIL` 为“是”，停止回复后会清除失败目标
+      并转为本台 CQ；为“否”时完全停止。正常通联完成不会自动关闭 `AUTO`。
     - **发送列表**：在 CALL/REPLY 页点 `TX LIST / 发送列表`。标题和守听列表一致，
       显示 `TX LIST FT8/FT4 页/总页 A QTH dB Hz Km`，每行也显示旗标、QTH、dB、
       Hz、Km。本台主动 CQ 和本台回复其它呼号的报文用**红色**显示；其它电台点名
@@ -227,6 +232,8 @@ LANGUAGE=EN
 CQ_FILTER=ALL
 FT_MODE=FT8
 DISTANCE=ON
+REPLY_FAIL_MAX=3
+CQ_AFTER_FAIL=NO
 ```
 
 - `MY_CALL`：本台呼号，3-6 位；留空则沿用电台原厂 `MY CALL`。
@@ -237,6 +244,8 @@ DISTANCE=ON
 - `CQ_FILTER`：`ALL` 显示全部，`CQ` 只显示 CQ。
 - `FT_MODE`：启动时使用 `FT8` 或 `FT4`。
 - `DISTANCE`：距离列 `ON` 开启或 `OFF` 关闭。
+- `REPLY_FAIL_MAX`：连续回复未收到对方下一阶段报文的最大发送次数，范围 `1`–`99`。
+- `CQ_AFTER_FAIL`：超过失败次数后继续本台 CQ，`YES` 继续、`NO` 完全停止。
 
 每行一个 `KEY=VALUE`；`#` 或 `;` 开头的是注释，无效或未知项会被忽略。
 电脑上修改并保存后，退出并重新打开 FT8 App 才会重新读取。FT8 设置页里的修改是
