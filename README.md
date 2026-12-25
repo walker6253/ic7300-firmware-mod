@@ -208,7 +208,7 @@ CI 会自动编译 `CW.BIN` 和 `FT8.BIN`；原厂固件和生成物不会进入
 ### 安装到电台
 
 1. 备份 SD 卡、电台设置和原版 `7300_143.dat`。
-2. 将 `build/hb_loader_143.dat` 改名为 `7300_999.dat`，放入 SD 卡 `IC-7300/`，通过
+2. 将 `build/hb_loader_143.dat` 改名为 `7300_143_L.dat`，放入 SD 卡 `IC-7300/`，通过
    `MENU > SET > SD Card > Firmware Update` 刷写一次。
 3. 将 `build/CW.BIN`、`build/FT8.BIN` 和
    [`sdcard/homebrew/FT8.CFG`](sdcard/homebrew/FT8.CFG) 放入 SD 卡 `\homebrew\`。
