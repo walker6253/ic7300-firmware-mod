@@ -16,6 +16,20 @@
 > 可恢复方案。本仓库**不包含** Icom 原厂固件、生成的 loader `.dat` 或任何成品
 > `.BIN`；必须使用自己合法取得的 IC-7300 v1.43 原厂固件在本地构建。
 
+## 免责声明 / Disclaimer
+
+本项目是个人开发、免费提供的非官方开源项目，与 Icom Inc. 没有关联、赞助或认可关系。
+刷写自制固件、运行 SD 卡应用、修改系统文件或使用发射功能均存在风险，包括但不限于：
+电台无法开机、固件损坏、设备变砖、数据丢失、硬件损坏或原厂保修失效。
+
+使用者应自行评估风险、备份重要数据和原厂固件，并自行承担使用本项目造成的一切后果。
+对于因使用、误用、配置错误、刷写失败、兼容性问题或其他原因造成的任何直接、间接、
+偶然或后果性损失，作者及贡献者不承担任何责任。
+
+**THE AUTHORS AND CONTRIBUTORS PROVIDE THIS PROJECT “AS IS”, WITHOUT WARRANTY OF
+ANY KIND. THEY ARE NOT LIABLE FOR ANY DAMAGE, DATA LOSS, BRICKED DEVICE, HARDWARE
+FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
+
 ## 功能
 
 ### CW 解码
