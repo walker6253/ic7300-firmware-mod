@@ -3806,8 +3806,9 @@ static void draw_menu(hb_canvas *c)
     strcpy(hz_buf, num);
     strcat(hz_buf, " HZ -/+");
     format_uint(num, g_reply_fail_max);
-    strcpy(fail_buf, num);
-    strcat(fail_buf, g_lang_zh ? " 次" : " TIMES");
+    strcpy(fail_buf, "- ");
+    strcat(fail_buf, num);
+    strcat(fail_buf, " +");
     const char *values[] = {
         g_my_call[0] ? g_my_call : tr("----", "未设置"),
         g_home_grid[0] ? g_home_grid : tr("----", "未设置"),
@@ -3831,8 +3832,8 @@ static void draw_menu(hb_canvas *c)
                   (int)i == g_menu_selected ? HB_RGB(32, 78, 58)
                                             : HB_RGB(16, 31, 42));
         fill_rect(c, 4, y + MENU_STEP - 1, COL_RIGHT - 4, 1, HB_RGB(41, 56, 69));
-        draw_utf8_text(c, 10, y + 2, titles[i], white, 235);
-        draw_utf8_text(c, 250, y + 2, values[i], value_col, COL_RIGHT - 2);
+        draw_utf8_text(c, 10, y + 7, titles[i], white, 235);
+        draw_utf8_text(c, 250, y + 7, values[i], value_col, COL_RIGHT - 2);
     }
 
     int back_y = TOP + 151;
@@ -4130,9 +4131,9 @@ static void handle_menu_touch(int x, int y)
         recompute_distances();
         break;
     case 8:
-        if (x < 230 && g_reply_fail_max > 1)
+        if (x < 285 && g_reply_fail_max > 1)
             g_reply_fail_max--;
-        else if (x >= 230 && g_reply_fail_max < REPLY_FAIL_MAX_LIMIT)
+        else if (x >= 285 && g_reply_fail_max < REPLY_FAIL_MAX_LIMIT)
             g_reply_fail_max++;
         break;
     case 9:
