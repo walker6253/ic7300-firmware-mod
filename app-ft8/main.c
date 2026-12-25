@@ -202,6 +202,7 @@ static char g_grid_edit[9];
 static char g_my_call[12];
 static char g_call_edit[12];
 static char g_tx_partner[12];
+static uint16_t g_tx_partner_km = KM_UNKNOWN;
 static char g_tx_source[FTX_MAX_MESSAGE_LENGTH];
 static char g_tx_msg[FTX_MAX_MESSAGE_LENGTH];
 static unsigned g_tx_hz = 1500;
@@ -389,6 +390,8 @@ static void sent_clear(void);
 static void sent_add(const ftx_row_t *row, int kind);
 static void sent_log_incoming(const ftx_row_t *row);
 static uint16_t row_distance(const char *text);
+static int row_other_call(const char *text, uint8_t flag, char *call,
+                          size_t cap, char *extra, size_t extra_cap);
 static int selected_row_index(void);
 static void capture_finish_live(void);
 static void voice_tx_audio_tick(void);
@@ -974,6 +977,30 @@ static void draw_flag(hb_canvas *c, int x, int y, unsigned id)
         for (int col = 0; col < 16; col++) {
             unsigned byte = idx[row * 8 + col / 2];
             unsigned nib = (byte >> (4 * (col & 1))) & 15;
+            int xx = x + col;
+            if (xx >= 0 && xx < c->w)
+                dst[xx] = pal[nib];
+        }
+    }
+}
+
+static void draw_flag_scaled(hb_canvas *c, int x, int y, unsigned id, int scale)
+{
+    if (!id || id > 271 || scale < 1)
+        return;
+    const uint8_t *blk = ftx_flag_data + (id - 1) * 128;
+    const uint16_t *pal = (const uint16_t *)blk;
+    const uint8_t *idx = blk + 32;
+    for (int row = 0; row < 12 * scale; row++) {
+        int yy = y + row;
+        if (yy < 0 || yy >= c->h)
+            continue;
+        hb_color *dst = c->pixels + yy * c->stride;
+        int srow = row / scale;
+        for (int col = 0; col < 16 * scale; col++) {
+            int scol = col / scale;
+            unsigned byte = idx[srow * 8 + scol / 2];
+            unsigned nib = (byte >> (4 * (scol & 1))) & 15;
             int xx = x + col;
             if (xx >= 0 && xx < c->w)
                 dst[xx] = pal[nib];
@@ -1619,7 +1646,13 @@ static int sent_reply_ready(void)
         return 0;
     const ftx_sent_row_t *row =
         &g_sent_rows[first + (unsigned)g_sent_selected];
-    return row->kind == SENT_INCOMING && row->flag && row->text[0];
+    if (!row->text[0])
+        return 0;
+    if (row->kind == SENT_OUTGOING && !strncmp(row->text, "CQ ", 3))
+        return 1;
+    char call[12], extra[20];
+    return row_other_call(row->text, row->flag, call, sizeof(call),
+                          extra, sizeof(extra));
 }
 
 static void sent_select_step(int direction)
@@ -1890,6 +1923,98 @@ static int token_take(const char *s, char *out, size_t cap, const char **rest)
     return n != 0;
 }
 
+/* Find the station to address from a decoded/logged message.  Decoded rows
+ * carry flag = offset of the transmitting station's callsign + 1.  Outgoing
+ * sent rows point flag at our own callsign, so fall back to the first valid
+ * callsign token that is not ours. */
+static int row_other_call(const char *text, uint8_t flag, char *call,
+                          size_t cap, char *extra, size_t extra_cap)
+{
+    if (!text || !text[0] || !call || cap < 2)
+        return 0;
+    call[0] = 0;
+    if (extra && extra_cap)
+        extra[0] = 0;
+
+    if (flag) {
+        const char *p = text + flag - 1u;
+        char cand[12];
+        const char *rest = 0;
+        if (token_take(p, cand, sizeof(cand), &rest)) {
+            if (!call_valid(cand))
+                return 0;       /* unresolved sender hash: do not guess */
+            if (strcmp(cand, g_my_call)) {
+                size_t n = strlen(cand);
+                if (n >= cap)
+                    n = cap - 1u;
+                memcpy(call, cand, n);
+                call[n] = 0;
+                if (extra && extra_cap)
+                    token_take(rest, extra, extra_cap, 0);
+                return 1;
+            }
+        }
+    }
+
+    const char *p = text;
+    char cand[12];
+    const char *rest = 0;
+    while (token_take(p, cand, sizeof(cand), &rest)) {
+        if (call_valid(cand) && strcmp(cand, g_my_call)) {
+            size_t n = strlen(cand);
+            if (n >= cap)
+                n = cap - 1u;
+            memcpy(call, cand, n);
+            call[n] = 0;
+            if (extra && extra_cap)
+                token_take(rest, extra, extra_cap, 0);
+            return 1;
+        }
+        p = rest;
+    }
+    return 0;
+}
+
+static int text_has_call(const char *text, const char *call)
+{
+    char tok[12];
+    const char *p = text;
+    const char *rest = 0;
+    while (token_take(p, tok, sizeof(tok), &rest)) {
+        if (!strcmp(tok, call))
+            return 1;
+        p = rest;
+    }
+    return 0;
+}
+
+/* Distance to a heard station: first try the message itself, then its
+ * recent decoded rows, then the active QSO's recorded grid. */
+static uint16_t row_partner_km(const char *text, const char *partner)
+{
+    uint16_t km = text ? row_distance(text) : KM_UNKNOWN;
+    if (km != KM_UNKNOWN || !partner || !partner[0])
+        return km;
+    for (unsigned i = 0; i < g_row_count; i++) {
+        if (!text_has_call(g_rows[i].text, partner))
+            continue;
+        km = row_distance(g_rows[i].text);
+        if (km != KM_UNKNOWN)
+            return km;
+    }
+    if (g_qso_dx_grid[0] && g_home_grid[0]) {
+        float lat1, lon1, lat2, lon2;
+        if (grid_center(g_home_grid, &lat1, &lon1) &&
+            grid_center(g_qso_dx_grid, &lat2, &lon2)) {
+            int d = haversine_km(lat1, lon1, lat2, lon2);
+            if (d >= 0)
+                return d >= (int)KM_UNKNOWN ? (uint16_t)(KM_UNKNOWN - 1)
+                                            : (uint16_t)d;
+        }
+    }
+    return KM_UNKNOWN;
+}
+
 static uint8_t callsign_flag_offset(const char *text, const char *call)
 {
     if (!text || !call || !call[0])
@@ -2043,6 +2168,7 @@ static void tx_prepare_cq(void)
     }
     g_tx_kind = TX_KIND_CQ;
     g_tx_partner[0] = 0;
+    g_tx_partner_km = KM_UNKNOWN;
     g_tx_source[0] = 0;
     g_tx_selected_row = -1;
     g_tx_parity = g_tx_pref_parity;
@@ -2054,51 +2180,47 @@ static void tx_prepare_cq(void)
 
 static int tx_prepare_from_ftx_row(const ftx_row_t *row, int open_tx)
 {
-    if (!row || !row->flag) {
+    if (!row || !row->text[0]) {
         g_tx_status = TX_MSG_BAD_ROW;
         g_notice_until = hb_millis() + 2500u;
         return 0;
     }
 
-    const char *sender = row->text + row->flag - 1;
     char who[12], extra[20];
-    const char *rest = 0;
-    if (!token_take(sender, who, sizeof(who), &rest) ||
-        !call_valid(who) || !strcmp(who, g_my_call)) {
+    if (!row_other_call(row->text, row->flag, who, sizeof(who),
+                        extra, sizeof(extra))) {
         g_tx_status = TX_MSG_BAD_ROW;
         g_notice_until = hb_millis() + 2500u;
         return 0;
     }
-    token_take(rest, extra, sizeof(extra), 0);
 
     size_t own = strlen(g_my_call);
     int to_me = own && !strncmp(row->text, g_my_call, own) &&
                 row->text[own] == ' ';
     int is_cq = !strncmp(row->text, "CQ ", 3);
-    if (!to_me && !is_cq) {
-        g_tx_status = TX_MSG_BAD_ROW;
-        g_notice_until = hb_millis() + 2500u;
-        return 0;
-    }
 
     if (is_cq && !to_me) {
         g_tx_kind = TX_KIND_GRID;
-    } else if (!strncmp(extra, "RR73", 4) || !strcmp(extra, "RRR")) {
-        g_tx_kind = TX_KIND_73;
-    } else if (extra[0] == 'R' && report_valid(extra + 1)) {
-        g_tx_kind = TX_KIND_RR73;
-    } else if (report_valid(extra)) {
-        g_tx_kind = TX_KIND_RREPORT;
-    } else if (extra[0] && grid_valid(extra)) {
-        g_tx_kind = TX_KIND_REPORT;
+    } else if (to_me) {
+        if (!strncmp(extra, "RR73", 4) || !strcmp(extra, "RRR"))
+            g_tx_kind = TX_KIND_73;
+        else if (extra[0] == 'R' && report_valid(extra + 1))
+            g_tx_kind = TX_KIND_RR73;
+        else if (report_valid(extra))
+            g_tx_kind = TX_KIND_RREPORT;
+        else if (extra[0] && grid_valid(extra))
+            g_tx_kind = TX_KIND_REPORT;
+        else
+            g_tx_kind = TX_KIND_GRID;
     } else {
-        g_tx_status = TX_MSG_BAD_ROW;
-        g_notice_until = hb_millis() + 2500u;
-        return 0;
+        /* A row between other stations (or one of our own logged outgoing
+         * messages): call that station fresh with our grid. */
+        g_tx_kind = TX_KIND_GRID;
     }
 
     strcpy(g_tx_partner, who);
     strcpy(g_tx_source, row->text);
+    g_tx_partner_km = row_partner_km(row->text, who);
     int db = row->db;
     if (db < -50)
         db = -50;
@@ -2383,8 +2505,12 @@ static void qso_meta_note_incoming(const char *extra)
         g_qso_rcvd_db = qso_parse_int(extra);
         return;
     }
-    if (!g_qso_dx_grid[0] && grid_valid(extra) && extra[0])
+    if (!g_qso_dx_grid[0] && grid_valid(extra) && extra[0]) {
         qso_copy_field(g_qso_dx_grid, sizeof(g_qso_dx_grid), extra);
+        uint16_t km = qso_grid_distance(g_home_grid, g_qso_dx_grid);
+        if (km != KM_UNKNOWN)
+            g_tx_partner_km = km;
+    }
 }
 
 static void qso_meta_begin(const char *partner, const char *source)
@@ -4008,6 +4134,11 @@ static void sent_reply_selected(void)
     sent_page_range(&first, &show);
     const ftx_sent_row_t *s =
         &g_sent_rows[first + (unsigned)g_sent_selected];
+    /* Selecting one of our own logged CQ rows starts the CQ loop again. */
+    if (s->kind == SENT_OUTGOING && !strncmp(s->text, "CQ ", 3)) {
+        tx_start_cq_mode();
+        return;
+    }
     ftx_row_t row;
     memset(&row, 0, sizeof(row));
     strcpy(row.text, s->text);
@@ -4192,6 +4323,34 @@ static void draw_call(hb_canvas *c)
                   tr("3-6 CALLSIGN", "3-6位呼号"));
 }
 
+static void draw_tx_partner_badge(hb_canvas *c)
+{
+    const char *call = g_tx_partner[0] ? g_tx_partner : g_auto_target;
+    if (!call[0])
+        return;
+    uint16_t km = row_partner_km(g_tx_source, call);
+    if (km == KM_UNKNOWN && !strcmp(call, g_tx_partner))
+        km = g_tx_partner_km;
+    int ci = country_by_prefix(call);
+    unsigned fid = ci >= 0 ? ftx_country_flag[ci] : 0;
+    const int fw = 32, fh = 24;
+    int fx = COL_RIGHT - 4 - fw;
+    int fy = 94;
+    if (fid)
+        draw_flag_scaled(c, fx, fy, fid, 2);
+    char dist[12], num[8];
+    if (km != KM_UNKNOWN) {
+        format_uint(num, km);
+        strcpy(dist, num);
+        strcat(dist, "Km");
+    } else {
+        strcpy(dist, "--");
+    }
+    int dw = ascii_text_width(dist);
+    draw_tile_text(c, COL_RIGHT - 4 - dw, fy + fh + 4, dist,
+                   HB_RGB(247, 215, 148), COL_RIGHT - 2);
+}
+
 static void draw_tx_page(hb_canvas *c)
 {
     fill_rect(c, 0, PANEL_TOP, 480, c->h - PANEL_TOP, HB_RGB(9, 14, 17));
@@ -4213,12 +4372,15 @@ static void draw_tx_page(hb_canvas *c)
     draw_utf8_text(c, 258, LIST_HEADER_TOP + 2,
                    g_ft4 ? "FT4" : "FT8", white, COL_RIGHT - 2);
 
+    const char *badge_call = g_tx_partner[0] ? g_tx_partner : g_auto_target;
+    int msg_clip = badge_call[0] ? COL_RIGHT - 42 : COL_RIGHT - 4;
     if (g_tx_source[0]) {
         draw_utf8_text(c, 8, 105, tr("RX MESSAGE", "收到报文"), white, 380);
-        draw_tile_text(c, 8, 123, g_tx_source, green, COL_RIGHT - 4);
+        draw_tile_text(c, 8, 123, g_tx_source, green, msg_clip);
     }
     draw_utf8_text(c, 8, 151, tr("OUTGOING", "发射报文"), white, 380);
-    draw_tile_text(c, 8, 170, g_tx_msg, white, COL_RIGHT - 4);
+    draw_tile_text(c, 8, 170, g_tx_msg, white, msg_clip);
+    draw_tx_partner_badge(c);
 
     char info[40];
     char *p = info;
