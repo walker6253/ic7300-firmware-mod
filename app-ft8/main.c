@@ -4336,6 +4336,18 @@ static void draw_tx_partner_badge(hb_canvas *c)
     const int fw = 32, fh = 24;
     int fx = COL_RIGHT - 4 - fw;
     int fy = 94;
+    if (ci >= 0) {
+        const char *name = g_lang_zh ? country_name_zh(ci) : country_name(ci);
+        int tx = fx - 8;
+        int avail = tx - 100;
+        if (avail > 24) {
+            if ((int)utf8_text_width(name) > avail)
+                name = country_code(ci);
+            int nw = (int)utf8_text_width(name);
+            draw_utf8_text(c, tx - nw, fy + 6, name,
+                           HB_RGB(247, 247, 247), tx + 2);
+        }
+    }
     if (fid)
         draw_flag_scaled(c, fx, fy, fid, 2);
     char dist[12], num[8];
