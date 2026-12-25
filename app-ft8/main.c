@@ -4333,7 +4333,7 @@ static void draw_tx_partner_badge(hb_canvas *c)
         km = g_tx_partner_km;
     int ci = country_by_prefix(call);
     unsigned fid = ci >= 0 ? ftx_country_flag[ci] : 0;
-    const int fw = 32, fh = 24;
+    const int fw = 64, fh = 48;
     int fx = COL_RIGHT - 4 - fw;
     int fy = 94;
     if (ci >= 0) {
@@ -4344,12 +4344,12 @@ static void draw_tx_partner_badge(hb_canvas *c)
             if ((int)utf8_text_width(name) > avail)
                 name = country_code(ci);
             int nw = (int)utf8_text_width(name);
-            draw_utf8_text(c, tx - nw, fy + 6, name,
+            draw_utf8_text(c, tx - nw, fy + (fh - 14) / 2, name,
                            HB_RGB(247, 247, 247), tx + 2);
         }
     }
     if (fid)
-        draw_flag_scaled(c, fx, fy, fid, 2);
+        draw_flag_scaled(c, fx, fy, fid, 4);
     char dist[12], num[8];
     if (km != KM_UNKNOWN) {
         format_uint(num, km);
@@ -4385,7 +4385,7 @@ static void draw_tx_page(hb_canvas *c)
                    g_ft4 ? "FT4" : "FT8", white, COL_RIGHT - 2);
 
     const char *badge_call = g_tx_partner[0] ? g_tx_partner : g_auto_target;
-    int msg_clip = badge_call[0] ? COL_RIGHT - 42 : COL_RIGHT - 4;
+    int msg_clip = badge_call[0] ? COL_RIGHT - 74 : COL_RIGHT - 4;
     if (g_tx_source[0]) {
         draw_utf8_text(c, 8, 105, tr("RX MESSAGE", "收到报文"), white, 380);
         draw_tile_text(c, 8, 123, g_tx_source, green, msg_clip);
