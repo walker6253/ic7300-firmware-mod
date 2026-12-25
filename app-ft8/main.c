@@ -81,6 +81,11 @@ char *strcpy(char *dst, const char *src);
 #define REPLY_FAIL_MAX_LIMIT   99
 #define REPLY_FAIL_WAIT_GRACE_MS 500u
 #define CQ_QUEUE_MAX        16
+/* Finish RX this many blocks after the nominal FT8/FT4 waveform so search
+ * and LDPC decoding start during the final guard time of the slot instead of
+ * waiting for the next slot edge. */
+#define EARLY_DECODE_EXTRA_FT8 1u
+#define EARLY_DECODE_EXTRA_FT4 20u
 #define TX_KEY_RETRY_MS     250u
 #define TX_KEY_HOLD_MS      400u
 #define TX_KEY_GIVEUP_MS    2000u
@@ -634,6 +639,12 @@ static uint32_t radio_clock_ms(void)
 static uint32_t slot_period_ms(void)
 {
     return g_ft4 ? 7500u : 15000u;
+}
+
+static unsigned early_finish_blocks(void)
+{
+    return g_ft4 ? (unsigned)(FT4_NN + EARLY_DECODE_EXTRA_FT4)
+                 : (unsigned)(FT8_NN + EARLY_DECODE_EXTRA_FT8);
 }
 
 /* Insert one newly decoded row into the live slot's prefix of the history.
@@ -3547,6 +3558,24 @@ static void auto_cancel_wait(void)
     }
 }
 
+/* Mark the reply already prepared in g_tx_* as the active automatic QSO
+ * target. */
+static void auto_begin_prepared_target(int user_selected)
+{
+    strcpy(g_auto_target, g_tx_partner);
+    g_auto_active = 1;
+    qso_meta_begin(g_auto_target, g_tx_source);
+    g_auto_user_selected = user_selected;
+    g_auto_pending = 1;
+    g_auto_tx_inflight = 0;
+    g_auto_attempts = 0;
+    g_reply_waiting_fail = 0;
+    g_reply_fail_at = 0;
+    g_auto_seen_serial = g_row_serial;
+    if (user_selected)
+        g_auto_seen_selected = g_selected;
+}
+
 static int auto_start_from_row(int index, int user_selected)
 {
     if (user_selected) {
@@ -3561,17 +3590,7 @@ static int auto_start_from_row(int index, int user_selected)
     }
     if (!tx_prepare_from_row_ex(index, 0))
         return 0;
-    strcpy(g_auto_target, g_tx_partner);
-    g_auto_active = 1;
-    qso_meta_begin(g_auto_target, g_tx_source);
-    g_auto_user_selected = user_selected;
-    g_auto_pending = 1;
-    g_auto_tx_inflight = 0;
-    g_auto_attempts = 0;
-    g_reply_waiting_fail = 0;
-    g_reply_fail_at = 0;
-    if (user_selected)
-        g_auto_seen_selected = g_selected;
+    auto_begin_prepared_target(user_selected);
     return 1;
 }
 
@@ -3961,7 +3980,7 @@ static void sent_reply_selected(void)
     row.km = s->km;
 
     /* An explicit REPLY from the TX list overrides any CQ pileup or
-     * current target, then prepares the reply draft. */
+     * current target and starts the reply immediately. */
     g_auto_pending = 0;
     g_auto_tx_inflight = 0;
     g_manual_loop = 0;
@@ -3977,20 +3996,10 @@ static void sent_reply_selected(void)
     }
     g_tx_selected_row = -1;
     g_page = PAGE_TX;
-    if (g_auto_enabled) {
-        /* AUTO armed: choosing a target starts its QSO immediately, the
-         * same as choosing a row on the listening list. */
-        strcpy(g_auto_target, g_tx_partner);
-        g_auto_active = 1;
-        qso_meta_begin(g_auto_target, g_tx_source);
-        g_auto_user_selected = 1;
-        g_auto_pending = 1;
-        g_auto_tx_inflight = 0;
-        g_auto_attempts = 0;
-        g_reply_waiting_fail = 0;
-        g_reply_fail_at = 0;
-        g_auto_seen_serial = g_row_serial;
-    }
+    if (g_auto_enabled)
+        auto_begin_prepared_target(1);
+    else if (g_tx_state == TX_IDLE)
+        (void)manual_send_start();
 }
 
 static void format_uint(char *dst, unsigned v)
@@ -4263,10 +4272,20 @@ static void handle_list_touch(int x, int y)
                 g_page = PAGE_TX;
             } else {
                 int row = selected_row_index();
-                if (row >= 0)
-                    tx_prepare_from_row(row);
-                else
+                if (row >= 0) {
+                    if (tx_prepare_from_row_ex(row, 1)) {
+                        if (g_auto_enabled) {
+                            g_cq_session = 0;
+                            cq_queue_clear();
+                            auto_clear_target();
+                            auto_begin_prepared_target(1);
+                        } else {
+                            (void)manual_send_start();
+                        }
+                    }
+                } else {
                     tx_prepare_cq();
+                }
             }
         } else if (y >= LIST_HEADER_TOP + KEY_H + 3 &&
                    y < LIST_HEADER_TOP + KEY_H + 3 + KEY_H) {
@@ -4932,6 +4951,7 @@ int main(void)
         int16_t in[240];
         int n = hb_audio_read(in, 240);
         if (n > 0 && g_capture_active) {
+            int finish_early = 0;
             for (int i = 0; i < n; i++) {
                 g_in[g_fill++] = in[i];
                 if (g_fill >= (unsigned)g_mon.block_size) {
@@ -4942,7 +4962,17 @@ int main(void)
                     memmove(g_in, g_in + g_mon.block_size,
                             (g_fill - (unsigned)g_mon.block_size) * sizeof(g_in[0]));
                     g_fill -= (unsigned)g_mon.block_size;
+                    if (g_mon.wf.num_blocks >= (int)early_finish_blocks())
+                        finish_early = 1;
                 }
+            }
+            if (finish_early) {
+                /* All 79 FT8 / 105 FT4 symbols plus timing margin are now
+                 * in the waterfall.  Start decoding in the slot's guard
+                 * interval so results and auto-replies are ready before
+                 * the next slot boundary. */
+                capture_finish_live();
+                g_capture_active = 0;
             }
         }
 

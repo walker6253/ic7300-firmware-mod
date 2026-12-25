@@ -47,8 +47,9 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
 ### FT8 / FT4 解码
 
 - 支持 FT8 15 秒时隙和 FT4 7.5 秒时隙，采用 Costas 同步、瀑布图 FFT 与 LDPC 解码。
-- 音频捕获过程中持续增量搜索同步候选；时隙结束时只做最后同步收尾、瀑布快照和候选
-  队列交换，因此界面、进度条和触摸输入不会被长时间阻塞。
+- 音频捕获过程中持续增量搜索同步候选；FT8 收满 80 个符号块（约 12.8 秒，含完整
+  79 符号波形和 1 块时序余量）后在时隙最后约 2 秒开始解码，FT4 收满 125 块后在
+  最后约 1.5 秒开始解码，无需等到时隙边界，界面、进度条和触摸输入不会被长时间阻塞。
 - 解码任务在界面循环中分片执行；上一时隙未完成时进入一格待解码队列，不在边界丢失。
 - 守听列表最多保留 10 页（100 条），最新结果在最上方；支持 `ALL` 与 `CQ` 过滤。
 - 自动识别呼号、网格、信号报告、`RR73`、`73` 与 CQ，并显示旗标、QTH、dB、Hz 和
@@ -76,6 +77,7 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
 - 标题显示工作模式、实际页码/总页数、当前 A/B 时隙及中英文列名。
 - 守听界面右侧：`CALL` / `REPLY`、`LOG`、`CLEAR`、`MENU`。
   - 选中一条守听结果后，`CALL` 变为 `REPLY`。
+  - 按 `REPLY / 回应` 直接进入发射状态（AUTO 开启时进入自动通联），无需再按 `SEND`。
   - `CLEAR` 立即清空当前守听解码列表，不影响发送列表和 SD 卡日志。
 - 发射页右侧：`SEND/STOP`、`AUTO`、`START CQ / 发起CQ`、`TX LIST`、`BACK`。
   `START CQ` 在自动或手动模式下都会退出当前目标、保留当前模式，并把发射报文改为
@@ -85,8 +87,8 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
   全部处理完再继续发送本台 CQ。
 - 发送列表：本台主动 CQ 和回复显示为红色，对方点名本台的回复显示为金色；右侧
   `REPLY / 回应`（位于 `BACK` 上方）回应选中记录，`BACK` 返回发射页，`CLEAR` 清空
-  发送列表。可用 `MULTI` 或直接触屏选中一条金色记录，按 `REPLY / 回应` 生成回复；
-  AUTO 开启时直接进入自动通联，关闭时进入发射页等待 `SEND`。
+  发送列表。可用 `MULTI` 或直接触屏选中一条金色记录，按 `REPLY / 回应` 立即开始
+  发射：AUTO 开启时进入自动通联，关闭时直接以手动回复发射。
 - 设置菜单共 10 项、每页 6 项、每行 30 px；旋转 `MULTI` 可逐行移动并在页首/页尾
   自动翻页。支持 `MY CALL`、`MY GRID`、`TX SLOT`、`TX TONE`、`LANGUAGE`、
   `CQ FILTER`、`FT MODE`、`DISTANCE`、`REPLY FAIL MAX`、
@@ -173,7 +175,8 @@ loader 还会在 `MENU > SET > SD Card` 注册 `Homebrew Apps` 页面，扫描
 ### FT8/FT4 信号链
 
 - **接收**：8 kHz 音频进入 STFT/瀑布流水线；每完成一个 FFT 块就搜索 Costas 同步
-  位置并累积候选。时隙边界交换瀑布快照和候选队列，随后在后台分片执行 LDPC 解码。
+  位置并累积候选。收满波形块后在时隙末段交换瀑布快照和候选队列，随后在后台分片
+  执行 LDPC 解码，使解码结果和自动回复在下一时隙边界前就绪。
 - **发射**：报文编码为 FT8/FT4 符号序列，经 Gaussian 脉冲成形和相位累加生成 8 kHz
   PCM。PTT 建立后，SSIF 中断按 6 样本块持续填充原厂监听环与 Voice-TX 环。
 - **同步**：进度条、A/B 时隙和 QSO 阶段读取 1.43 RTC 影子，统一按 15 秒或 7.5 秒
