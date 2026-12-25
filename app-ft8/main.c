@@ -3573,10 +3573,11 @@ static void auto_process_new_rows(void)
                 best_kind = next;
             }
         } else {
-            /* While manually calling CQ, keep calling until somebody
-             * actually answers us; do not hijack the loop to answer a
-             * different station's public CQ. */
-            if (g_manual_loop && !g_auto_enabled && !to_me)
+            /* While calling CQ (manual loop or START CQ pressed with AUTO
+             * armed), keep calling until somebody actually answers us; do
+             * not hijack the next slot to answer another station's public
+             * CQ.  Rows directed at us still start the QSO as usual. */
+            if (g_manual_loop && !to_me)
                 continue;
             if (auto_done_has(who))
                 continue;
