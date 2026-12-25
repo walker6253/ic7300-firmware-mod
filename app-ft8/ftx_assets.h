@@ -7,6 +7,7 @@ struct ftx_cn_glyph { unsigned short cp, offset; };
 
 extern const unsigned char ftx_tiles[];
 extern const unsigned char ftx_flag_data[];
+extern const unsigned char ftx_flag_hi_data[];
 extern const unsigned char ftx_country_names[];
 extern const unsigned short ftx_country_name_off[];
 extern const unsigned char ftx_country_names_zh[];

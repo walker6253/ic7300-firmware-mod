@@ -84,6 +84,7 @@ def cbytes(name: str, data: bytes) -> str:
 def main():
     tiles = (APP / "ftx_msg_tiles.bin").read_bytes()
     flags = (APP / "ftx_flags.bin").read_bytes()
+    flags_hi = (APP / "ftx_flags_hi.bin").read_bytes()
     codes = json.loads((APP / "ftx_flag_codes.json").read_text())
     dxcc = json.loads(DXCC.read_text(encoding="utf8"))
 
@@ -174,6 +175,8 @@ def main():
     c.append("")
     c.append(cbytes("ftx_flag_data", flags))
     c.append("")
+    c.append(cbytes("ftx_flag_hi_data", flags_hi))
+    c.append("")
     c.append("const unsigned char ftx_country_names[] = {")
     for i in range(0, len(name_pool), 16):
         c.append("  " + ",".join(str(b) for b in name_pool[i:i + 16]) + ",")
@@ -225,6 +228,7 @@ struct ftx_cn_glyph { unsigned short cp, offset; };
 
 extern const unsigned char ftx_tiles[];
 extern const unsigned char ftx_flag_data[];
+extern const unsigned char ftx_flag_hi_data[];
 extern const unsigned char ftx_country_names[];
 extern const unsigned short ftx_country_name_off[];
 extern const unsigned char ftx_country_names_zh[];

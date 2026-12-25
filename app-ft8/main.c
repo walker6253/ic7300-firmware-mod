@@ -984,26 +984,55 @@ static void draw_flag(hb_canvas *c, int x, int y, unsigned id)
     }
 }
 
-static void draw_flag_scaled(hb_canvas *c, int x, int y, unsigned id, int scale)
+/* 64x48 high-resolution TX badge flag: 8-colour RGB565 palette followed by
+ * (colour3 | length5) RLE tokens, length5=0 + byte for runs 32..287. */
+static void draw_flag_hi(hb_canvas *c, int x, int y, unsigned id)
 {
-    if (!id || id > 271 || scale < 1)
+    if (!id || id > 271)
         return;
-    const uint8_t *blk = ftx_flag_data + (id - 1) * 128;
-    const uint16_t *pal = (const uint16_t *)blk;
-    const uint8_t *idx = blk + 32;
-    for (int row = 0; row < 12 * scale; row++) {
-        int yy = y + row;
-        if (yy < 0 || yy >= c->h)
-            continue;
-        hb_color *dst = c->pixels + yy * c->stride;
-        int srow = row / scale;
-        for (int col = 0; col < 16 * scale; col++) {
-            int scol = col / scale;
-            unsigned byte = idx[srow * 8 + scol / 2];
-            unsigned nib = (byte >> (4 * (scol & 1))) & 15;
-            int xx = x + col;
-            if (xx >= 0 && xx < c->w)
-                dst[xx] = pal[nib];
+    const uint8_t *base = ftx_flag_hi_data;
+    const uint8_t *op = base + (id - 1u) * 4u;
+    uint32_t off = (uint32_t)op[0] | ((uint32_t)op[1] << 8) |
+                   ((uint32_t)op[2] << 16) | ((uint32_t)op[3] << 24);
+    const uint8_t *blk = base + off;
+    uint16_t pal[8];
+    for (int i = 0; i < 8; i++)
+        pal[i] = (uint16_t)(blk[i * 2] | (blk[i * 2 + 1] << 8));
+    const uint8_t *p = blk + 16;
+    const int total = 64 * 48;
+    int pos = 0, row = 0, col = 0;
+    while (pos < total) {
+        uint8_t tok = *p++;
+        unsigned colour = tok >> 5;
+        unsigned len = tok & 31u;
+        if (!len)
+            len = 32u + *p++;
+        if (!len)
+            break;
+        if (len > (unsigned)(total - pos))
+            len = (unsigned)(total - pos);
+        hb_color rgb = pal[colour & 7u];
+        unsigned left = len;
+        while (left) {
+            int yy = y + row;
+            unsigned n = 64u - (unsigned)col;
+            if (n > left)
+                n = left;
+            if (yy >= 0 && yy < c->h) {
+                hb_color *dst = c->pixels + yy * c->stride;
+                for (unsigned k = 0; k < n; k++) {
+                    int xx = x + col + (int)k;
+                    if (xx >= 0 && xx < c->w)
+                        dst[xx] = rgb;
+                }
+            }
+            col += (int)n;
+            left -= n;
+            pos += (int)n;
+            if (col == 64) {
+                col = 0;
+                row++;
+            }
         }
     }
 }
@@ -4349,7 +4378,7 @@ static void draw_tx_partner_badge(hb_canvas *c)
         }
     }
     if (fid)
-        draw_flag_scaled(c, fx, fy, fid, 4);
+        draw_flag_hi(c, fx, fy, fid);
     char dist[12], num[8];
     if (km != KM_UNKNOWN) {
         format_uint(num, km);
