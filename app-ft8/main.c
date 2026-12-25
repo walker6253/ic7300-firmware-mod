@@ -221,6 +221,7 @@ static uint32_t g_tx_freq;
 static unsigned g_tx_vfo;
 static int g_tx_key_force;
 static int g_tx_key_release_wait;
+static uint32_t g_tx_key_release_at;
 static int g_tx_stop_requested;
 static int g_edit_parent = PAGE_MENU;
 static int g_menu_parent = PAGE_LIST;
@@ -2164,6 +2165,7 @@ static void tx_finish(int status)
     voice_tx_set_mod_gain(0);
     ftx_tx_stop();
     g_tx_key_force = 0;
+    g_tx_key_release_wait = 0;
     g_tx_stop_requested = 0;
     g_tx_state = TX_IDLE;
     g_tx_status = status;
@@ -2183,7 +2185,7 @@ static void tx_request_stop(int status)
         tx_finish(status);
         return;
     }
-    if (g_tx_state != TX_RELEASE) {
+    if (g_tx_state != TX_TAIL && g_tx_state != TX_RELEASE) {
         g_tx_state = TX_TAIL;
         g_tx_state_since = hb_millis();
         g_tx_tail_at = g_tx_state_since + 60u;
@@ -3348,11 +3350,15 @@ static void tx_service(uint32_t now)
 
     if (g_tx_state == TX_TAIL) {
         ftx_tx_stop();
+        if (g_tx_key_release_wait &&
+            (uint32_t)(now - g_tx_key_release_at) > 300u)
+            g_tx_key_release_wait = 0;
         if ((int32_t)(now - g_tx_tail_at) < 0)
             return;
         if (!FW_TX) {
-            if (!g_tx_key_force && !g_tx_key_release_wait)
-                tx_finish(g_tx_status == TX_MSG_NONE ? TX_MSG_DONE : g_tx_status);
+            /* The transmitter is already unkeyed; never keep the UI in
+             * "releasing" just because a synthetic-key feedback flag lingered. */
+            tx_finish(g_tx_status == TX_MSG_NONE ? TX_MSG_DONE : g_tx_status);
             return;
         }
         if (!g_tx_key_force && !g_tx_key_release_wait) {
@@ -3366,14 +3372,17 @@ static void tx_service(uint32_t now)
 
     if (g_tx_state == TX_RELEASE) {
         ftx_tx_stop();
+        if (g_tx_key_release_wait &&
+            (uint32_t)(now - g_tx_key_release_at) > 300u)
+            g_tx_key_release_wait = 0;
         if (!FW_TX) {
-            if (!g_tx_key_force && !g_tx_key_release_wait)
-                tx_finish(g_tx_status);
+            tx_finish(g_tx_status == TX_MSG_NONE ? TX_MSG_DONE : g_tx_status);
             return;
         }
         if (now - g_tx_state_since > 700u) {
             if (!g_tx_key_force && !g_tx_key_release_wait) {
                 g_tx_key_force = 1;
+                g_tx_key_try_at = now;
                 g_tx_state_since = now;
             }
         }
@@ -4688,6 +4697,7 @@ static void service_radio_input(void)
     if (tx_key_forced && (g_key_shadow[0] & 1u)) {
         g_tx_key_force = 0;
         g_tx_key_release_wait = 1;
+        g_tx_key_release_at = hb_millis();
     } else if (g_tx_key_release_wait && !(g_key_shadow[0] & 1u)) {
         g_tx_key_release_wait = 0;
     }
@@ -4842,6 +4852,8 @@ static void tx_shutdown_now(void)
     ftx_tx_stop();
     voice_tx_stop();
     voice_tx_set_mod_gain(0);
+    g_tx_key_force = 0;
+    g_tx_key_release_wait = 0;
     g_tx_state = TX_IDLE;
 }
 
@@ -4852,6 +4864,10 @@ static void tx_shutdown_now(void)
 static void service_hidden_tx_key(void)
 {
     volatile uint8_t *r = fw_fp_regs;
+    /* Hidden-mode TX keying drives the raw register directly; the visible
+     * scanner release handshake does not run here and must not wedge
+     * TX_TAIL / TX_RELEASE. */
+    g_tx_key_release_wait = 0;
     if (g_hidden_key_drive) {
         int done =
             (g_tx_state == TX_KEY && FW_TX) ||

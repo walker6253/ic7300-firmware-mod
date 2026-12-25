@@ -72,6 +72,8 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
   `CQ AFTER FAIL=YES` 时会清除失败目标并转为持续发送本台 CQ。
 - QSO 状态机支持完整流程：网格交换、信号报告、`R` 报告、`RR73`、`73`。
 - 切换模式、VFO 或频率会立即中止发射；`CUT`、机身 `EXIT` 和关闭 AUTO 也会安全停发。
+- 释放阶段有超时兜底：重复的模式/频率变化或弹窗不会重置释放计时；PTT 已断开时
+  立即回到待机，不会停留在“正在释放”。
 
 ### 界面与操作
 
