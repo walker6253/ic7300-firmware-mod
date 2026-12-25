@@ -89,10 +89,21 @@ def main():
     dxcc = json.loads(DXCC.read_text(encoding="utf8"))
 
     entries = []
+    flag_aliases = {
+        "en": "gb-eng",
+        "ni2": "gb-nir",
+        "sc2": "gb-sct",
+        "wa": "gb-wls",
+    }
     for key, v in dxcc.items():
         name = (v.get("aname") or v.get("name") or "").strip().upper()
         ccc = (v.get("ccc") or "").strip().upper()
         flag = (v.get("flag") or "").replace(".png", "").lower()
+        flag = flag_aliases.get(flag, flag)
+        if flag == "an":
+            # Old table uses the removed Netherlands Antilles code for both
+            # ANT and Saba/St Eustatius; map to their current flags.
+            flag = "bq" if str(key) == "385" else "cw"
         primary = (v.get("pp") or "").strip()
         if name:
             entries.append((name, ccc, flag, primary))
