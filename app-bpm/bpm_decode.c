@@ -568,16 +568,16 @@ static void tick_abort_candidate(bpm_tick_t *t)
 
 static void tick_on_rise(bpm_tick_t *t, uint32_t edge)
 {
-    int interval_ok = 1;
     if (t->have_rise) {
         uint32_t samples = edge - t->last_rise_sample;
         unsigned ms = (unsigned)((samples * 1000u + BPM_SAMPLE_RATE / 2u) /
                                  BPM_SAMPLE_RATE);
-        interval_ok = ms >= 850u && ms <= 1150u;
-        if (!interval_ok)
+        if (ms < 850u || ms > 1150u)
             tick_abort_candidate(t);
     }
-    t->last_interval_ok = interval_ok;
+    /* Start the new run with this pulse.  The final sync still requires
+     * three consecutive short pulses with 1-second intervals. */
+    t->last_interval_ok = 1;
     t->last_rise_sample = edge;
     t->rise_sample = edge;
     t->have_rise = 1;
@@ -588,7 +588,9 @@ static void tick_on_fall(bpm_tick_t *t, uint32_t edge)
 {
     unsigned ms = (unsigned)(((edge - t->rise_sample) * 1000u +
                               BPM_SAMPLE_RATE / 2u) / BPM_SAMPLE_RATE);
-    if (ms >= 6u && ms <= 28u) {
+    /* The AM receiver's AGC/filter can stretch BPM's nominal 10 ms tick.
+     * Keep a wide short-pulse window, but stay below the 100 ms UT1 tick. */
+    if (ms >= 5u && ms <= 70u) {
         if (!t->last_interval_ok)
             return;
         t->short_pending = 1;
@@ -605,7 +607,7 @@ static void tick_on_fall(bpm_tick_t *t, uint32_t edge)
         }
         if (t->short_run < 100u)
             t->short_run++;
-    } else if (ms >= 55u && ms <= 175u) {
+    } else if (ms >= 75u && ms <= 180u) {
         /* UT1 second pulse: keep waiting for a clean UTC minute. */
         tick_abort_candidate(t);
     } else if (ms >= 190u && ms <= 450u) {
