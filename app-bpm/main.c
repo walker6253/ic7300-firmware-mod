@@ -15,6 +15,7 @@
 #include "hb/input.h"
 
 #include "bpm_decode.h"
+#include "bpm_cn_assets.h"
 #include "../app/font705.h"
 
 #define TITLE_TOP     149
@@ -38,34 +39,55 @@ static const hb_color col_amber   = HB_RGB(255, 188, 63);
 static const hb_color col_red     = HB_RGB(240, 72, 72);
 
 typedef struct {
-    const char *label;
+    const char *label_en;
+    const char *label_zh;
     uint32_t hz;
     uint8_t is_bpm;
 } station_t;
 
 static const station_t stations[] = {
-    { "CHINA BPM 5M",  5000000u, 1 },
-    { "CHINA BPM 10M", 10000000u, 1 },
-    { "CHINA BPM 15M", 15000000u, 1 },
-    { "CHINA BPM 2.5M", 2500000u, 1 },
-    { "USA WWV 5M",    5000000u, 0 },
-    { "USA WWV 10M",   10000000u, 0 },
-    { "USA WWV 15M",   15000000u, 0 },
-    { "USA WWV 20M",   20000000u, 0 },
+    { "CHINA BPM 5M",  "中国 BPM 5M",  5000000u, 1 },
+    { "CHINA BPM 10M", "中国 BPM 10M", 10000000u, 1 },
+    { "CHINA BPM 15M", "中国 BPM 15M", 15000000u, 1 },
+    { "CHINA BPM 2.5M", "中国 BPM 2.5M", 2500000u, 1 },
+    { "USA WWV 5M",    "美国 WWV 5M",  5000000u, 0 },
+    { "USA WWV 10M",   "美国 WWV 10M", 10000000u, 0 },
+    { "USA WWV 15M",   "美国 WWV 15M", 15000000u, 0 },
+    { "USA WWV 20M",   "美国 WWV 20M", 20000000u, 0 },
 };
 
 enum {
-    STATION_COUNT = (int)(sizeof(stations) / sizeof(stations[0]))
+    REGION_CN = 0,
+    REGION_US = 1,
+    REGION_COUNT = 2
+};
+
+static const unsigned bands_per_region[REGION_COUNT] = { 4u, 4u };
+static const char *const timezone_labels[] = {
+    "UTC+8", "UTC+0", "UTC-5", "UTC-8"
+};
+static const int timezone_offsets_min[] = { 480, 0, -300, -480 };
+enum {
+    TIMEZONE_COUNT =
+        (int)(sizeof(timezone_offsets_min) /
+              sizeof(timezone_offsets_min[0]))
 };
 
 static bpm_decoder_t g_decoder;
-static int g_station;
+enum { PAGE_MAIN, PAGE_SETTINGS };
+static int g_page = PAGE_MAIN;
+static int g_lang_zh = 1;
+static int g_region = REGION_CN;
+static unsigned g_band_index[REGION_COUNT];
+static unsigned g_timezone_index;
 static int g_calibrating;
 static int g_cal_result;
 static int g_tune_fail;
 static uint32_t g_cal_ok_until;
 static uint32_t g_tune_retry_at;
 static bpm_time_t g_last_time;
+static int g_have_rx_time;
+static uint32_t g_rx_anchor_ms;
 
 static int g_have_original;
 static uint32_t g_original_freq;
@@ -73,6 +95,15 @@ static uint8_t g_original_mode;
 static uint8_t g_original_data;
 static int g_restored;
 static uint32_t g_apply_count;
+
+static const station_t *current_station(void)
+{
+    unsigned base = g_region == REGION_US ? 4u : 0u;
+    unsigned idx = base + g_band_index[g_region];
+    if (idx >= (unsigned)(sizeof(stations) / sizeof(stations[0])))
+        idx = 0u;
+    return &stations[idx];
+}
 
 static const Font705Glyph *font_of(int size)
 {
@@ -103,48 +134,118 @@ static inline uint16_t blend565(uint16_t dst, uint16_t src, unsigned a)
     return (uint16_t)((r << 11) | (g << 5) | b);
 }
 
-static void draw_text_705_n(hb_canvas *c, int x, int baseline, const char *s,
-                            int len, int size, uint16_t color, int centred)
+static unsigned utf8_next(const char **ps)
 {
-    const Font705Glyph *g = font_of(size);
-    int total = 0;
-    for (int i = 0; i < len; i++)
-        total += glyph_advance(g, s[i]);
-    int pen = (centred ? x - ((total + 32) >> 6) / 2 : x) << 6;
-    for (int i = 0; i < len; i++) {
-        unsigned char ch = (unsigned char)s[i];
-        if (ch < FONT705_FIRST || ch > FONT705_LAST)
-            ch = '?';
-        const Font705Glyph *gl = &g[ch - FONT705_FIRST];
-        int gx = (pen >> 6) + gl->xoff;
-        int gy = baseline + gl->yoff;
-        if (gl->w && gl->h) {
-            const uint8_t *px = font705_blob + gl->at;
-            for (int row = 0; row < gl->h; row++) {
-                int y = gy + row;
-                if ((unsigned)y >= (unsigned)c->h)
-                    continue;
-                hb_color *dst = c->pixels + y * c->stride;
-                for (int col = 0; col < gl->w; col++) {
-                    unsigned a = px[row * gl->w + col];
-                    int xx = gx + col;
-                    if (!a || (unsigned)xx >= (unsigned)c->w)
-                        continue;
-                    dst[xx] = blend565(dst[xx], color, a);
-                }
+    const unsigned char *s = (const unsigned char *)*ps;
+    unsigned cp;
+    if (s[0] < 0x80) {
+        cp = s[0];
+        *ps += 1;
+    } else if ((s[0] & 0xe0u) == 0xc0u && s[1]) {
+        cp = ((unsigned)(s[0] & 0x1fu) << 6) | (unsigned)(s[1] & 0x3fu);
+        *ps += 2;
+    } else if ((s[0] & 0xf0u) == 0xe0u && s[1] && s[2]) {
+        cp = ((unsigned)(s[0] & 0x0fu) << 12) |
+             ((unsigned)(s[1] & 0x3fu) << 6) | (unsigned)(s[2] & 0x3fu);
+        *ps += 3;
+    } else {
+        cp = '?';
+        *ps += 1;
+    }
+    return cp;
+}
+
+static int cn_glyph_index(unsigned cp)
+{
+    int lo = 0, hi = (int)bpm_cn_count - 1;
+    while (lo <= hi) {
+        int mid = (lo + hi) >> 1;
+        unsigned at = bpm_cn_glyphs[mid].cp;
+        if (at == cp)
+            return mid;
+        if (at < cp)
+            lo = mid + 1;
+        else
+            hi = mid - 1;
+    }
+    return -1;
+}
+
+static void draw_cn_glyph(hb_canvas *c, int x, int y, int index,
+                          hb_color color)
+{
+    if (index < 0 || index >= (int)bpm_cn_count)
+        return;
+    const uint8_t *px = bpm_cn_masks + (unsigned)index * 120u;
+    for (int row = 0; row < 15; row++) {
+        int yy = y + row;
+        if (yy < 0 || yy >= c->h)
+            continue;
+        hb_color *dst = c->pixels + yy * c->stride;
+        for (int half = 0; half < 8; half++) {
+            unsigned byte = px[row * 8 + half];
+            for (int which = 0; which < 2; which++) {
+                unsigned a = (byte >> (4 * which)) & 15u;
+                int xx = x + half * 2 + which;
+                if (a && xx >= 0 && xx < c->w)
+                    dst[xx] = blend565(dst[xx], color, a * 17u);
             }
         }
-        pen += gl->adv;
     }
 }
 
-static void draw_text_705(hb_canvas *c, int x, int baseline, const char *s,
-                          int size, uint16_t color, int centred)
+static int mixed_text_width(const char *s, int size)
 {
-    int len = 0;
-    while (s[len])
-        len++;
-    draw_text_705_n(c, x, baseline, s, len, size, color, centred);
+    const Font705Glyph *g = font_of(size);
+    int total = 0;
+    while (*s) {
+        unsigned cp = utf8_next(&s);
+        if (cp < 128u)
+            total += glyph_advance(g, (char)cp);
+        else
+            total += 16 << 6;
+    }
+    return total;
+}
+
+static void draw_text(hb_canvas *c, int x, int baseline, const char *s,
+                      int size, hb_color color, int centred)
+{
+    const Font705Glyph *g = font_of(size);
+    int total = mixed_text_width(s, size);
+    int pen = (centred ? x - ((total + 32) >> 6) / 2 : x) << 6;
+    while (*s) {
+        unsigned cp = utf8_next(&s);
+        if (cp < 128u) {
+            unsigned char ch = (unsigned char)cp;
+            if (ch < FONT705_FIRST || ch > FONT705_LAST)
+                ch = '?';
+            const Font705Glyph *gl = &g[ch - FONT705_FIRST];
+            int gx = (pen >> 6) + gl->xoff;
+            int gy = baseline + gl->yoff;
+            if (gl->w && gl->h) {
+                const uint8_t *px = font705_blob + gl->at;
+                for (int row = 0; row < gl->h; row++) {
+                    int y = gy + row;
+                    if ((unsigned)y >= (unsigned)c->h)
+                        continue;
+                    hb_color *dst = c->pixels + y * c->stride;
+                    for (int col = 0; col < gl->w; col++) {
+                        unsigned a = px[row * gl->w + col];
+                        int xx = gx + col;
+                        if (!a || (unsigned)xx >= (unsigned)c->w)
+                            continue;
+                        dst[xx] = blend565(dst[xx], color, a);
+                    }
+                }
+            }
+            pen += gl->adv;
+        } else {
+            draw_cn_glyph(c, pen >> 6, baseline - 12, cn_glyph_index(cp),
+                          color);
+            pen += 16 << 6;
+        }
+    }
 }
 
 static char *put_2(char *p, unsigned v)
@@ -298,7 +399,7 @@ static int civ_set_data(int on)
 
 static int selected_matches(void)
 {
-    const station_t *s = &stations[g_station];
+    const station_t *s = current_station();
     uint8_t mode, data;
     current_mode(&mode, &data);
     uint32_t f = current_frequency();
@@ -309,9 +410,10 @@ static int selected_matches(void)
 
 static void tune_selected(void)
 {
-    const station_t *s = &stations[g_station];
+    const station_t *s = current_station();
     capture_original();
     g_restored = 0;
+    g_have_rx_time = 0;
     int ok = civ_set_frequency(s->hz);
     hb_yield();
     ok = civ_set_mode(0x02, 0x01) && ok;      /* AM, filter 1 */
@@ -355,6 +457,111 @@ static void restore_original(void)
     g_tune_fail = !ok;
 }
 
+static const char *tr(const char *en, const char *zh)
+{
+    return g_lang_zh ? zh : en;
+}
+
+static unsigned days_in_month_local(unsigned year, unsigned month)
+{
+    static const uint8_t days[12] = {
+        31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31
+    };
+    if (month < 1u || month > 12u)
+        return 30u;
+    if (month == 2u && (year % 4u) == 0u)
+        return 29u;
+    return days[month - 1u];
+}
+
+static void add_time_seconds(bpm_time_t *t, uint32_t seconds)
+{
+    uint32_t sec = t->second + seconds;
+    t->second = sec % 60u;
+    uint32_t min = t->minute + sec / 60u;
+    t->minute = min % 60u;
+    uint32_t hour = t->hour + min / 60u;
+    t->hour = hour % 24u;
+    uint32_t days = hour / 24u;
+    while (days--) {
+        t->day++;
+        if (t->day > days_in_month_local(t->year, t->month)) {
+            t->day = 1;
+            t->month++;
+            if (t->month > 12u) {
+                t->month = 1;
+                t->year++;
+            }
+        }
+    }
+}
+
+static void add_time_minutes(bpm_time_t *t, int minutes)
+{
+    while (minutes > 0) {
+        minutes--;
+        t->minute++;
+        if (t->minute < 60u)
+            continue;
+        t->minute = 0;
+        t->hour++;
+        if (t->hour < 24u)
+            continue;
+        t->hour = 0;
+        t->day++;
+        if (t->day > days_in_month_local(t->year, t->month)) {
+            t->day = 1;
+            t->month++;
+            if (t->month > 12u) {
+                t->month = 1;
+                t->year++;
+            }
+        }
+    }
+    while (minutes < 0) {
+        minutes++;
+        if (t->minute > 0u) {
+            t->minute--;
+            continue;
+        }
+        t->minute = 59u;
+        if (t->hour > 0u) {
+            t->hour--;
+            continue;
+        }
+        t->hour = 23u;
+        if (t->day > 1u) {
+            t->day--;
+            continue;
+        }
+        if (t->month > 1u) {
+            t->month--;
+        } else {
+            t->month = 12u;
+            if (t->year > 2000u)
+                t->year--;
+        }
+        t->day = days_in_month_local(t->year, t->month);
+    }
+}
+
+static void latch_received_time(const bpm_time_t *t, uint32_t now)
+{
+    g_last_time = *t;
+    g_rx_anchor_ms = now;
+    g_have_rx_time = 1;
+}
+
+static int received_now(bpm_time_t *out)
+{
+    if (!g_have_rx_time)
+        return 0;
+    *out = g_last_time;
+    uint32_t elapsed = (uint32_t)(hb_millis() - g_rx_anchor_ms) / 1000u;
+    add_time_seconds(out, elapsed);
+    return 1;
+}
+
 static unsigned sunday1_weekday(unsigned year, unsigned month, unsigned day)
 {
     static const uint8_t t[12] = { 0, 3, 2, 5, 0, 3, 5, 1, 4, 6, 2, 4 };
@@ -379,51 +586,95 @@ static void apply_utc_time(const bpm_time_t *t)
     g_apply_count++;
 }
 
-static void select_station(int delta)
+static void reload_station(void)
 {
-    g_station = (g_station + delta + STATION_COUNT) % STATION_COUNT;
-    bpm_decoder_reset_stream(&g_decoder, stations[g_station].is_bpm);
+    const station_t *s = current_station();
+    bpm_decoder_reset_stream(&g_decoder, s->is_bpm);
     g_calibrating = 0;
     g_cal_result = 0;
     g_restored = 0;
+    g_have_rx_time = 0;
     tune_selected();
 }
 
 static void begin_calibration(void)
 {
     bpm_time_t ignored;
-    bpm_decoder_take(&g_decoder, &ignored);
-    if (!selected_matches())
+    if (bpm_decoder_take(&g_decoder, &ignored)) {
+        g_last_time = ignored;
+        g_have_rx_time = 1;
+        g_rx_anchor_ms = hb_millis();
+    }
+    if (!selected_matches()) {
         tune_selected();
+        g_have_rx_time = 0;
+    }
+    if (g_calibrating)
+        return;
+    if (g_have_rx_time &&
+        (uint32_t)(hb_millis() - g_rx_anchor_ms) <= 300000u) {
+        bpm_time_t now_time;
+        if (received_now(&now_time)) {
+            apply_utc_time(&now_time);
+            g_calibrating = 0;
+            g_cal_result = 2;
+            g_cal_ok_until = hb_millis() + 8000u;
+            return;
+        }
+    }
     g_calibrating = 1;
     g_cal_result = 0;
     g_cal_ok_until = 0;
 }
 
-static void format_rtc(char *out)
+static char *put_datetime(char *p, const bpm_time_t *t)
 {
+    p = put_4(p, t->year);
+    *p++ = '-';
+    p = put_2(p, t->month);
+    *p++ = '-';
+    p = put_2(p, t->day);
+    *p++ = ' ';
+    p = put_2(p, t->hour);
+    *p++ = ':';
+    p = put_2(p, t->minute);
+    *p++ = ':';
+    p = put_2(p, t->second);
+    return p;
+}
+
+static void format_local_line(char *out)
+{
+    char *p = put_str(out, tr("LOCAL ", "本地时间 "));
     uint8_t t[7];
     fw_rtc_snapshot(t);
     if (t[1] < 1 || t[1] > 12 || t[2] < 1 || t[2] > 31 ||
         t[4] >= 24 || t[5] >= 60 || t[6] >= 60) {
-        put_str(out, "RTC --");
+        put_str(p, "--");
         return;
     }
-    char *p = out;
-    p = put_str(p, "RTC ");
-    p = put_4(p, 2000u + t[0]);
-    *p++ = '-';
-    p = put_2(p, t[1]);
-    *p++ = '-';
-    p = put_2(p, t[2]);
-    *p++ = ' ';
-    p = put_2(p, t[4]);
-    *p++ = ':';
-    p = put_2(p, t[5]);
-    *p++ = ':';
-    p = put_2(p, t[6]);
-    *p++ = ' ';
-    p = put_str(p, "UTC");
+    bpm_time_t now;
+    now.year = 2000u + t[0];
+    now.month = t[1];
+    now.day = t[2];
+    now.hour = t[4];
+    now.minute = t[5];
+    now.second = t[6];
+    add_time_minutes(&now, timezone_offsets_min[g_timezone_index]);
+    p = put_datetime(p, &now);
+    *p = 0;
+}
+
+static void format_rx_line(char *out)
+{
+    char *p = put_str(out, tr("RX ", "接收时间 "));
+    bpm_time_t now;
+    if (!received_now(&now)) {
+        put_str(p, "--");
+        return;
+    }
+    p = put_datetime(p, &now);
+    p = put_str(p, " UTC");
     *p = 0;
 }
 
@@ -431,24 +682,24 @@ static void format_status(char *out, uint32_t now)
 {
     char *p = out;
     if (g_tune_fail) {
-        put_str(p, "TUNE FAILED");
+        put_str(p, tr("TUNE FAILED", "调谐失败"));
         return;
     }
     if (g_calibrating) {
         if (bpm_decoder_locked(&g_decoder)) {
-            p = put_str(p, "CAL ");
+            p = put_str(p, tr("CAL ", "校准 "));
             p = put_uint(p, bpm_decoder_segment(&g_decoder));
             p = put_str(p, "/59 Q ");
             p = put_uint(p, bpm_decoder_quality(&g_decoder));
             *p++ = '%';
         } else {
-            p = put_str(p, "SEARCHING SIGNAL");
+            p = put_str(p, tr("SEARCHING SIGNAL", "搜索信号"));
         }
         *p = 0;
         return;
     }
     if (g_cal_result == 2 && (int32_t)(g_cal_ok_until - now) > 0) {
-        p = put_str(p, "SYNCED ");
+        p = put_str(p, tr("SYNCED ", "校准完成 "));
         p = put_2(p, g_last_time.hour);
         *p++ = ':';
         p = put_2(p, g_last_time.minute);
@@ -459,53 +710,70 @@ static void format_status(char *out, uint32_t now)
         return;
     }
     if (bpm_decoder_locked(&g_decoder)) {
-        p = put_str(p, "LOCK ");
+        p = put_str(p, tr("LOCK ", "锁定 "));
         p = put_uint(p, bpm_decoder_segment(&g_decoder));
         p = put_str(p, "/59 Q ");
         p = put_uint(p, bpm_decoder_quality(&g_decoder));
         *p++ = '%';
         *p = 0;
     } else {
-        p = put_str(p, "SIGNAL ");
-        p = put_uint(p, bpm_decoder_quality(&g_decoder));
-        *p++ = '%';
-        *p = 0;
+        put_str(p, tr("WAIT SIGNAL", "等待信号"));
     }
 }
 
-static void draw_arrow_button(hb_canvas *c, int x, int y, int w, int h,
-                              const char *label)
+static const char *band_text(const station_t *s)
 {
-    draw_key(c, x, y, w, h, col_panel, col_border);
-    draw_text_705(c, x + w / 2, y + h / 2 + 4, label, 14, col_white, 1);
+    switch (s->hz) {
+    case 2500000u: return "2.5M";
+    case 5000000u: return "5M";
+    case 10000000u: return "10M";
+    case 15000000u: return "15M";
+    case 20000000u: return "20M";
+    default: return "--";
+    }
 }
 
-static void render(void)
+static void draw_right_label(hb_canvas *c, int x_right, int baseline,
+                             const char *s, int size, hb_color color)
 {
-    hb_canvas *c = hb_gfx_canvas();
-    hb_clear(c, col_bg);
+    int w = (mixed_text_width(s, size) + 32) >> 6;
+    draw_text(c, x_right - w, baseline, s, size, color, 0);
+}
 
-    /* Title strip. */
-    hb_fill_rect(c, 0, TITLE_TOP, HB_SCREEN_W, 19, col_title);
-    draw_text_705(c, 240, TITLE_TOP + 14, "BPM TIME SYNC", 14, col_white, 1);
+static void draw_rail_key(hb_canvas *c, int y, int h,
+                          const char *en, const char *zh,
+                          hb_color fill, hb_color text)
+{
+    draw_key(c, RAIL_X, y, RAIL_W, h, fill, col_border);
+    int size = g_lang_zh ? (h >= 28 ? 14 : 11) : (h >= 28 ? 11 : 10);
+    int baseline = y + (h >= 28 ? 21 : h - 6);
+    draw_text(c, RAIL_X + RAIL_W / 2, baseline, tr(en, zh), size, text, 1);
+}
 
-    /* Station selector. */
-    draw_arrow_button(c, 4, 174, 38, 31, "<");
-    draw_arrow_button(c, 330, 174, 38, 31, ">");
-    draw_key(c, 46, 174, 280, 31, col_panel, col_border);
-    draw_text_705(c, 186, 195, stations[g_station].label, 12, col_white, 1);
+static void draw_main_page(hb_canvas *c)
+{
+    draw_text(c, 240, TITLE_TOP + 14,
+              tr("BPM TIME SYNC", "BPM 授时"), 14, col_white, 1);
 
-    char rtc[32];
-    format_rtc(rtc);
-    draw_text_705(c, 8, 224, rtc, 12, col_white, 0);
+    const station_t *s = current_station();
+    draw_key(c, 4, 170, 364, 27, col_panel, col_border);
+    draw_text(c, 186, 191, g_lang_zh ? s->label_zh : s->label_en,
+              12, col_white, 1);
 
-    char status[40];
-    format_status(status, hb_millis());
+    char local[48], rx[48];
+    format_local_line(local);
+    format_rx_line(rx);
+    draw_text(c, 8, 214, local, 11, col_white, 0);
+    draw_text(c, 8, 232, rx, 11, col_white, 0);
+
+    uint32_t now = hb_millis();
+    char status[64];
+    format_status(status, now);
     hb_color sc = g_tune_fail ? col_red :
                   g_calibrating ? col_amber :
                   (g_cal_result == 2 || bpm_decoder_locked(&g_decoder))
                       ? col_green : col_dim;
-    draw_text_705(c, 8, 245, status, 11, sc, 0);
+    draw_text(c, 8, 248, status, 11, sc, 0);
 
     unsigned quality = bpm_decoder_quality(&g_decoder);
     unsigned fill = g_calibrating && bpm_decoder_locked(&g_decoder)
@@ -521,17 +789,54 @@ static void render(void)
     if (fill)
         hb_fill_rect(c, 9, 255, (int)fill, 6, sc);
 
-    /* Right-side actions. */
     hb_color cal_fill = g_calibrating ? col_amber : col_green;
-    draw_key(c, RAIL_X, 172, RAIL_W, 34, cal_fill, col_border);
-    draw_text_705(c, RAIL_X + RAIL_W / 2, 194,
-                  g_calibrating ? "WAIT" : "CALIBRATE", 11,
-                  HB_RGB(8, 12, 10), 1);
-    draw_key(c, RAIL_X, 211, RAIL_W, 26, col_panel, col_border);
-    draw_text_705(c, RAIL_X + RAIL_W / 2, 229, "RESTORE", 11, col_white, 1);
-    draw_key(c, RAIL_X, 241, RAIL_W, 26, col_panel, col_border);
-    draw_text_705(c, RAIL_X + RAIL_W / 2, 259, "EXIT", 11, col_red, 1);
+    draw_rail_key(c, 170, 32,
+                  g_calibrating ? "WAIT" : "CALIBRATE",
+                  g_calibrating ? "校准中" : "校准",
+                  cal_fill, HB_RGB(8, 12, 10));
+    draw_rail_key(c, 204, 21, "RESTORE", "恢复", col_panel, col_white);
+    draw_rail_key(c, 227, 21, "EXIT", "退出", col_panel, col_red);
+    draw_rail_key(c, 250, 21, "MENU", "菜单", col_panel, col_white);
+}
 
+static void draw_settings_page(hb_canvas *c)
+{
+    draw_text(c, 240, TITLE_TOP + 14,
+              tr("SETTINGS", "设置"), 14, col_white, 1);
+
+    draw_key(c, 4, 170, 364, 23, col_panel, col_border);
+    draw_text(c, 12, 186, tr("LANGUAGE", "语言"), 12, col_white, 0);
+    draw_right_label(c, 360, 186, g_lang_zh ? "中文" : "EN", 12, col_green);
+
+    draw_key(c, 4, 195, 364, 23, col_panel, col_border);
+    draw_text(c, 12, 211, tr("REGION", "国家"), 12, col_white, 0);
+    draw_right_label(c, 360, 211,
+                     g_region == REGION_CN
+                         ? tr("CHINA BPM", "中国 BPM")
+                         : tr("USA WWV", "美国 WWV"),
+                     12, col_green);
+
+    draw_key(c, 4, 220, 364, 23, col_panel, col_border);
+    draw_text(c, 12, 236, tr("FREQ", "频率"), 12, col_white, 0);
+    draw_right_label(c, 360, 236, band_text(current_station()), 12, col_green);
+
+    draw_key(c, 4, 245, 364, 23, col_panel, col_border);
+    draw_text(c, 12, 261, tr("TIMEZONE", "时区"), 12, col_white, 0);
+    draw_right_label(c, 360, 261, timezone_labels[g_timezone_index],
+                     12, col_green);
+
+    draw_rail_key(c, 170, 26, "BACK", "返回", col_panel, col_white);
+}
+
+static void render(void)
+{
+    hb_canvas *c = hb_gfx_canvas();
+    hb_clear(c, col_bg);
+    hb_fill_rect(c, 0, TITLE_TOP, HB_SCREEN_W, 19, col_title);
+    if (g_page == PAGE_SETTINGS)
+        draw_settings_page(c);
+    else
+        draw_main_page(c);
     hb_gfx_present();
 }
 
@@ -540,19 +845,50 @@ static int point_in(int x, int y, int rx, int ry, int rw, int rh)
     return x >= rx && x < rx + rw && y >= ry && y < ry + rh;
 }
 
+static void toggle_region(void)
+{
+    g_region = g_region == REGION_CN ? REGION_US : REGION_CN;
+    reload_station();
+}
+
+static void cycle_band(void)
+{
+    unsigned count = bands_per_region[g_region];
+    g_band_index[g_region] = (g_band_index[g_region] + 1u) % count;
+    reload_station();
+}
+
+static void cycle_timezone(void)
+{
+    g_timezone_index = (g_timezone_index + 1u) % (unsigned)TIMEZONE_COUNT;
+}
+
 static void handle_touch(int x, int y, int *exit_now)
 {
-    if (point_in(x, y, 4, 174, 38, 31)) {
-        select_station(-1);
-    } else if (point_in(x, y, 330, 174, 38, 31)) {
-        select_station(1);
-    } else if (point_in(x, y, RAIL_X, 172, RAIL_W, 34)) {
+    if (g_page == PAGE_SETTINGS) {
+        if (point_in(x, y, 4, 170, 364, 23)) {
+            g_lang_zh = !g_lang_zh;
+        } else if (point_in(x, y, 4, 195, 364, 23)) {
+            toggle_region();
+        } else if (point_in(x, y, 4, 220, 364, 23)) {
+            cycle_band();
+        } else if (point_in(x, y, 4, 245, 364, 23)) {
+            cycle_timezone();
+        } else if (point_in(x, y, RAIL_X, 170, RAIL_W, 26)) {
+            g_page = PAGE_MAIN;
+        }
+        return;
+    }
+
+    if (point_in(x, y, RAIL_X, 170, RAIL_W, 32)) {
         if (!g_calibrating)
             begin_calibration();
-    } else if (point_in(x, y, RAIL_X, 211, RAIL_W, 26)) {
+    } else if (point_in(x, y, RAIL_X, 204, RAIL_W, 21)) {
         restore_original();
-    } else if (point_in(x, y, RAIL_X, 241, RAIL_W, 26)) {
+    } else if (point_in(x, y, RAIL_X, 227, RAIL_W, 21)) {
         *exit_now = 1;
+    } else if (point_in(x, y, RAIL_X, 250, RAIL_W, 21)) {
+        g_page = PAGE_SETTINGS;
     }
 }
 
@@ -566,7 +902,7 @@ int main(void)
         return 0;
     }
 
-    bpm_decoder_init(&g_decoder, stations[0].is_bpm);
+    bpm_decoder_init(&g_decoder, current_station()->is_bpm);
     fw_operating_mode_change_dispatch(0);
     hb_gfx_set_top(TITLE_TOP);
     hb_input_set_grab(2);
@@ -584,15 +920,24 @@ int main(void)
         if (n > 0)
             bpm_decoder_feed(&g_decoder, audio, (unsigned)n);
 
-        bpm_time_t decoded;
-        if (bpm_decoder_take(&g_decoder, &decoded) && g_calibrating) {
-            apply_utc_time(&decoded);
-            g_calibrating = 0;
-            g_cal_result = 2;
-            g_cal_ok_until = hb_millis() + 8000u;
-        }
-
         uint32_t now = hb_millis();
+        bpm_time_t decoded;
+        if (bpm_decoder_take(&g_decoder, &decoded)) {
+            latch_received_time(&decoded, now);
+            if (g_calibrating) {
+                apply_utc_time(&decoded);
+                g_calibrating = 0;
+                g_cal_result = 2;
+                g_cal_ok_until = now + 8000u;
+            }
+        }
+        if (!selected_matches()) {
+            g_have_rx_time = 0;
+            if (g_calibrating) {
+                g_calibrating = 0;
+                g_cal_result = 0;
+            }
+        }
         if (g_tune_fail && (int32_t)(now - g_tune_retry_at) >= 0) {
             tune_selected();
         }
@@ -616,7 +961,13 @@ int main(void)
             continue;
         }
 
-        int leave = (exit_edge && !was_hidden);
+        int leave = 0;
+        if (exit_edge && !was_hidden) {
+            if (g_page == PAGE_SETTINGS)
+                g_page = PAGE_MAIN;
+            else
+                leave = 1;
+        }
         hb_touch t;
         hb_touch_read(&t);
         if (t.down && t.y < TITLE_TOP)

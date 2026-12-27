@@ -130,13 +130,18 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
 ### BPM / WWV 授时
 
 - `BPM.BIN` 是独立应用，不读取或修改 CW/FT8 的配置文件。
-- 默认选择 `CHINA BPM 5M`；进入应用会自动把当前 VFO 切到目标频率并设为 AM，
-  切换选项时也会立即自动切台。
+- 默认中文界面、`UTC+8` 时区和 `中国 BPM 5M`；进入应用会自动把当前 VFO 切到
+  目标频率并设为 AM。
+- `菜单` 按钮位于 `退出` 下方；设置菜单中可切换中文/英文、中国 BPM / 美国 WWV、
+  各自频率和本地时区，修改国家和频率后立即自动切台。
 - 内置中国 BPM 5 / 10 / 15 / 2.5 MHz，以及美国 WWV 5 / 10 / 15 / 20 MHz。
 - 从 AM 解调音频中检测 100 Hz / 125 Hz 时码副载波，按 BPM 200/500/800 ms 和
   WWV 170/470/770 ms 脉宽解码完整的年、月、日、时、分及 UTC 校时帧。
-- 点击 `CALIBRATE` 后等待完整有效帧，收到后把 UTC 时间写入 1.43 RTC；
-  中国 BPM 的 UT1 分钟（25–29、55–59）会跳过，避免 DUT1 偏差。
+- 中间区域分两行显示按所选时区换算的本地时间和接收到的 UTC 时间；收到过有效帧后，
+  接收时间会按 1 秒步进持续更新。
+- 完整 UTC 授时帧本身长 60 秒，冷启动后至少需要等待一个完整帧；程序持续解码并缓存
+  最近有效帧，收到一帧后点击 `CALIBRATE` 会立即写入 UTC 时间，不必再等下一轮。
+- 中国 BPM 的 UT1 分钟（25–29、55–59）不会用于校准，避免 DUT1 带来的亚秒级误差。
 - 写入的是电台 RTC 的 UTC 时间，与 FT8/FT4 使用同一时钟；主屏如需显示本地时间，
   请使用电台原厂的 `UTC Offset` 设置。
 - 校时期间显示当前帧秒数、信号质量和进度条；通常需要等待约 1–2 分钟。
@@ -226,6 +231,8 @@ loader 还会在 `MENU > SET > SD Card` 注册 `Homebrew Apps` 页面，扫描
   窄带低通提取包络，自适应峰值跟踪、迟滞比较和 50 ms 消抖得到脉冲起止时刻。
 - 以 1 秒周期和 2 秒分钟间隔锁定 60 秒帧，按脉宽区分 0 / 1 / 位置标记，校验 6 个
   位置标记、15 个固定零位和 BCD 字段后再输出 UTC。
+- 解码器持续运行并缓存最近一帧，用单调毫秒时钟外推当前接收时间；校准时优先使用
+  该缓存，因此首帧之后的校准为即时完成。
 - 进入应用时记录原 VFO 频率和模式；频率、AM 模式与退出恢复全部通过 1.43 原厂
   CI-V 分发器和 VFO 状态完成。
 
@@ -252,7 +259,8 @@ cp /path/to/7300_143.dat firmware/7300_143.dat
 python3 sdk/loader/build.py firmware/7300_143.dat build/hb_loader_143.dat
 python3 sdk/tools/build_app.py -o build/CW.BIN app/main.c app/resample/resample.c
 python3 sdk/tools/build_ft8.py -o build/FT8.BIN
-python3 sdk/tools/build_app.py -o build/BPM.BIN app-bpm/main.c app-bpm/bpm_decode.c
+python3 sdk/tools/build_app.py -o build/BPM.BIN \
+  app-bpm/main.c app-bpm/bpm_decode.c app-bpm/bpm_cn_assets.c
 ```
 
 CI 会自动编译 `CW.BIN`、`FT8.BIN` 和 `BPM.BIN`；原厂固件和生成物不会进入 Git。

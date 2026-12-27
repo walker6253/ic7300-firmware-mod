@@ -23,7 +23,8 @@ jobs:
             sdk/tools/build_ft8.py \
             sdk/tools/gen_ft8_assets.py \
             sdk/tools/gen_ft8_countries.py \
-            sdk/tools/gen_ft8_ui_assets.py
+            sdk/tools/gen_ft8_ui_assets.py \
+            sdk/tools/gen_bpm_cn_assets.py
 
       - name: Build CW app
         run: |
@@ -40,4 +41,4 @@ jobs:
         run: |
           mkdir -p build
           python3 sdk/tools/build_app.py -o build/BPM.BIN \
-            app-bpm/main.c app-bpm/bpm_decode.c
+            app-bpm/main.c app-bpm/bpm_decode.c app-bpm/bpm_cn_assets.c
