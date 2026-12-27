@@ -64,6 +64,30 @@ typedef struct {
     bpm_time_t result;
 } bpm_decoder_t;
 
+typedef struct {
+    float wr, wi;
+    float zr, zi;
+    float fi1, fq1;
+    float fi2, fq2;
+    float dc;
+    float peak2;
+    uint32_t total_samples;
+    uint32_t change_samples;
+    uint32_t stable_samples;
+    uint32_t rise_sample;
+    uint32_t last_rise_sample;
+    uint32_t last_event_sample;
+    int high;
+    int have_rise;
+    int last_interval_ok;
+    unsigned short_run;
+    int candidate;
+    unsigned candidate_seconds;
+    int minute_pending;
+    int sync_pending;
+    unsigned sync_seconds;
+} bpm_tick_t;
+
 void bpm_decoder_init(bpm_decoder_t *d, int is_bpm);
 void bpm_decoder_reset_stream(bpm_decoder_t *d, int is_bpm);
 void bpm_decoder_feed(bpm_decoder_t *d, const int16_t *samples, unsigned count);
@@ -74,5 +98,13 @@ unsigned bpm_decoder_segment(const bpm_decoder_t *d);
 unsigned bpm_decoder_quality(const bpm_decoder_t *d);
 unsigned bpm_decoder_selected_hz(const bpm_decoder_t *d);
 uint32_t bpm_decoder_frames_good(const bpm_decoder_t *d);
+
+void bpm_tick_init(bpm_tick_t *t);
+void bpm_tick_reset(bpm_tick_t *t);
+void bpm_tick_feed(bpm_tick_t *t, const int16_t *samples, unsigned count);
+int bpm_tick_take_minute(bpm_tick_t *t);
+int bpm_tick_take_sync(bpm_tick_t *t, unsigned *seconds_after_minute);
+int bpm_tick_locked(const bpm_tick_t *t);
+unsigned bpm_tick_stage(const bpm_tick_t *t);
 
 #endif

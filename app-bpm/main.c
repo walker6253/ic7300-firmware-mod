@@ -74,6 +74,7 @@ enum {
 };
 
 static bpm_decoder_t g_decoder;
+static bpm_tick_t g_tick;
 enum { PAGE_MAIN, PAGE_SETTINGS };
 static int g_page = PAGE_MAIN;
 static int g_lang_zh = 1;
@@ -86,6 +87,8 @@ static int g_tune_fail;
 static uint32_t g_cal_ok_until;
 static uint32_t g_tune_retry_at;
 static bpm_time_t g_last_time;
+static bpm_time_t g_mark_base;
+static int g_mark_base_valid;
 static int g_have_rx_time;
 static uint32_t g_rx_anchor_ms;
 
@@ -545,6 +548,39 @@ static void add_time_minutes(bpm_time_t *t, int minutes)
     }
 }
 
+static void capture_mark_minute_base(void)
+{
+    uint8_t raw[7];
+    fw_rtc_snapshot(raw);
+    if (raw[1] < 1 || raw[1] > 12 || raw[2] < 1 || raw[2] > 31 ||
+        raw[4] >= 24 || raw[5] >= 60 || raw[6] >= 60) {
+        g_mark_base_valid = 0;
+        return;
+    }
+    bpm_time_t t;
+    t.is_bpm = 1;
+    t.year = 2000u + raw[0];
+    t.month = raw[1];
+    t.day = raw[2];
+    t.hour = raw[4];
+    t.minute = raw[5];
+    t.second = raw[6];
+    if (t.second >= 30u)
+        add_time_minutes(&t, 1);
+    t.second = 0;
+    g_mark_base = t;
+    g_mark_base_valid = 1;
+}
+
+static int mark_time_now(unsigned seconds_after_minute, bpm_time_t *out)
+{
+    if (!g_mark_base_valid)
+        return 0;
+    *out = g_mark_base;
+    add_time_seconds(out, seconds_after_minute);
+    return 1;
+}
+
 static void latch_received_time(const bpm_time_t *t, uint32_t now)
 {
     g_last_time = *t;
@@ -590,6 +626,8 @@ static void reload_station(void)
 {
     const station_t *s = current_station();
     bpm_decoder_reset_stream(&g_decoder, s->is_bpm);
+    bpm_tick_reset(&g_tick);
+    g_mark_base_valid = 0;
     g_calibrating = 0;
     g_cal_result = 0;
     g_restored = 0;
@@ -650,7 +688,8 @@ static void format_local_line(char *out)
     fw_rtc_snapshot(t);
     if (t[1] < 1 || t[1] > 12 || t[2] < 1 || t[2] > 31 ||
         t[4] >= 24 || t[5] >= 60 || t[6] >= 60) {
-        put_str(p, "--");
+        p = put_str(p, "--");
+        *p = 0;
         return;
     }
     bpm_time_t now;
@@ -670,7 +709,8 @@ static void format_rx_line(char *out)
     char *p = put_str(out, tr("RX ", "接收时间 "));
     bpm_time_t now;
     if (!received_now(&now)) {
-        put_str(p, "--");
+        p = put_str(p, "--");
+        *p = 0;
         return;
     }
     p = put_datetime(p, &now);
@@ -682,7 +722,8 @@ static void format_status(char *out, uint32_t now)
 {
     char *p = out;
     if (g_tune_fail) {
-        put_str(p, tr("TUNE FAILED", "调谐失败"));
+        p = put_str(p, tr("TUNE FAILED", "调谐失败"));
+        *p = 0;
         return;
     }
     if (g_calibrating) {
@@ -692,6 +733,10 @@ static void format_status(char *out, uint32_t now)
             p = put_str(p, "/59 Q ");
             p = put_uint(p, bpm_decoder_quality(&g_decoder));
             *p++ = '%';
+        } else if (current_station()->is_bpm && bpm_tick_locked(&g_tick)) {
+            p = put_str(p, tr("CAL 1kPPS ", "校准 时号 "));
+            p = put_uint(p, bpm_tick_stage(&g_tick));
+            p = put_str(p, "/3");
         } else {
             p = put_str(p, tr("SEARCHING SIGNAL", "搜索信号"));
         }
@@ -716,8 +761,12 @@ static void format_status(char *out, uint32_t now)
         p = put_uint(p, bpm_decoder_quality(&g_decoder));
         *p++ = '%';
         *p = 0;
+    } else if (current_station()->is_bpm && bpm_tick_locked(&g_tick)) {
+        p = put_str(p, tr("1kPPS LOCK", "时号锁定"));
+        *p = 0;
     } else {
-        put_str(p, tr("WAIT SIGNAL", "等待信号"));
+        p = put_str(p, tr("WAIT SIGNAL", "等待信号"));
+        *p = 0;
     }
 }
 
@@ -757,7 +806,9 @@ static void draw_main_page(hb_canvas *c)
 
     const station_t *s = current_station();
     draw_key(c, 4, 170, 364, 27, col_panel, col_border);
-    draw_text(c, 186, 191, g_lang_zh ? s->label_zh : s->label_en,
+    draw_text(c, 20, 188, "<", 14, col_green, 1);
+    draw_text(c, 352, 188, ">", 14, col_green, 1);
+    draw_text(c, 186, 188, g_lang_zh ? s->label_zh : s->label_en,
               12, col_white, 1);
 
     char local[48], rx[48];
@@ -769,16 +820,24 @@ static void draw_main_page(hb_canvas *c)
     uint32_t now = hb_millis();
     char status[64];
     format_status(status, now);
+    int tick_lock = current_station()->is_bpm && bpm_tick_locked(&g_tick);
     hb_color sc = g_tune_fail ? col_red :
                   g_calibrating ? col_amber :
-                  (g_cal_result == 2 || bpm_decoder_locked(&g_decoder))
+                  (g_cal_result == 2 || bpm_decoder_locked(&g_decoder) ||
+                   tick_lock)
                       ? col_green : col_dim;
     draw_text(c, 8, 248, status, 11, sc, 0);
 
     unsigned quality = bpm_decoder_quality(&g_decoder);
-    unsigned fill = g_calibrating && bpm_decoder_locked(&g_decoder)
-                        ? (bpm_decoder_segment(&g_decoder) * 348u) / 59u
-                        : (quality * 348u) / 100u;
+    unsigned fill;
+    if (g_calibrating && bpm_decoder_locked(&g_decoder))
+        fill = (bpm_decoder_segment(&g_decoder) * 348u) / 59u;
+    else if (g_calibrating && tick_lock)
+        fill = (bpm_tick_stage(&g_tick) * 348u) / 3u;
+    else if (tick_lock)
+        fill = (bpm_tick_stage(&g_tick) * 348u) / 3u;
+    else
+        fill = (quality * 348u) / 100u;
     if (fill > 348u)
         fill = 348u;
     hb_fill_rect(c, 8, 254, 348, 8, col_panel);
@@ -851,11 +910,20 @@ static void toggle_region(void)
     reload_station();
 }
 
+static void cycle_band_step(int delta)
+{
+    int count = (int)bands_per_region[g_region];
+    int next = (int)g_band_index[g_region] + delta;
+    next %= count;
+    if (next < 0)
+        next += count;
+    g_band_index[g_region] = (unsigned)next;
+    reload_station();
+}
+
 static void cycle_band(void)
 {
-    unsigned count = bands_per_region[g_region];
-    g_band_index[g_region] = (g_band_index[g_region] + 1u) % count;
-    reload_station();
+    cycle_band_step(1);
 }
 
 static void cycle_timezone(void)
@@ -880,7 +948,11 @@ static void handle_touch(int x, int y, int *exit_now)
         return;
     }
 
-    if (point_in(x, y, RAIL_X, 170, RAIL_W, 32)) {
+    if (point_in(x, y, 4, 170, 38, 27)) {
+        cycle_band_step(-1);
+    } else if (point_in(x, y, 330, 170, 38, 27)) {
+        cycle_band_step(1);
+    } else if (point_in(x, y, RAIL_X, 170, RAIL_W, 32)) {
         if (!g_calibrating)
             begin_calibration();
     } else if (point_in(x, y, RAIL_X, 204, RAIL_W, 21)) {
@@ -903,6 +975,7 @@ int main(void)
     }
 
     bpm_decoder_init(&g_decoder, current_station()->is_bpm);
+    bpm_tick_init(&g_tick);
     fw_operating_mode_change_dispatch(0);
     hb_gfx_set_top(TITLE_TOP);
     hb_input_set_grab(2);
@@ -917,10 +990,15 @@ int main(void)
     for (;;) {
         int16_t audio[256];
         int n = hb_audio_read(audio, 256);
-        if (n > 0)
+        if (n > 0) {
             bpm_decoder_feed(&g_decoder, audio, (unsigned)n);
+            if (current_station()->is_bpm)
+                bpm_tick_feed(&g_tick, audio, (unsigned)n);
+        }
 
         uint32_t now = hb_millis();
+        if (bpm_tick_take_minute(&g_tick))
+            capture_mark_minute_base();
         bpm_time_t decoded;
         if (bpm_decoder_take(&g_decoder, &decoded)) {
             latch_received_time(&decoded, now);
@@ -931,7 +1009,22 @@ int main(void)
                 g_cal_ok_until = now + 8000u;
             }
         }
+        unsigned mark_seconds;
+        if (bpm_tick_take_sync(&g_tick, &mark_seconds)) {
+            bpm_time_t mark_time;
+            if (mark_time_now(mark_seconds, &mark_time)) {
+                latch_received_time(&mark_time, now);
+                if (g_calibrating) {
+                    apply_utc_time(&mark_time);
+                    g_calibrating = 0;
+                    g_cal_result = 2;
+                    g_cal_ok_until = now + 8000u;
+                }
+            }
+        }
         if (!selected_matches()) {
+            bpm_tick_reset(&g_tick);
+            g_mark_base_valid = 0;
             g_have_rx_time = 0;
             if (g_calibrating) {
                 g_calibrating = 0;

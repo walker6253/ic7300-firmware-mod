@@ -16,6 +16,13 @@
 #define HIGH_OFF2       0.2025f
 #define HIGH_ON2        0.3025f
 
+#define TICK_LP_ALPHA   (TWO_PI * 250.0f / (float)BPM_SAMPLE_RATE)
+#define TICK_PEAK_DECAY (1.0f - 1.0f / (1.5f * (float)BPM_SAMPLE_RATE))
+#define TICK_PEAK_FLOOR2 25.0f
+#define TICK_HIGH_OFF2  0.20f
+#define TICK_HIGH_ON2   0.30f
+#define TICK_STABLE_MS  2u
+
 #define STABLE_MS       50u
 #define CYCLE_MIN_MS    850u
 #define CYCLE_MAX_MS    1150u
@@ -510,4 +517,193 @@ unsigned bpm_decoder_selected_hz(const bpm_decoder_t *d)
 uint32_t bpm_decoder_frames_good(const bpm_decoder_t *d)
 {
     return d->frames_good;
+}
+
+/* BPM's normal UTC time signal uses short 1 kHz bursts: roughly 10 ms at
+ * each second and 300 ms at each minute.  The high-speed 100/125 Hz code
+ * above is only inserted at certain times, so a second detector handles
+ * the regular signal.  During UT1 minutes the second bursts are about
+ * 100 ms; those are deliberately excluded from calibration. */
+void bpm_tick_reset(bpm_tick_t *t)
+{
+    t->wr = 0.8660254038f;
+    t->wi = -0.5f;
+    t->zr = 1.0f;
+    t->zi = 0.0f;
+    t->fi1 = t->fq1 = 0.0f;
+    t->fi2 = t->fq2 = 0.0f;
+    t->dc = 0.0f;
+    t->peak2 = 0.0f;
+    t->total_samples = 0;
+    t->change_samples = 0;
+    t->stable_samples = TICK_STABLE_MS * BPM_SAMPLE_RATE / 1000u;
+    t->rise_sample = 0;
+    t->last_rise_sample = 0;
+    t->last_event_sample = 0;
+    t->high = 0;
+    t->have_rise = 0;
+    t->last_interval_ok = 0;
+    t->short_run = 0;
+    t->candidate = 0;
+    t->candidate_seconds = 0;
+    t->minute_pending = 0;
+    t->sync_pending = 0;
+    t->sync_seconds = 0;
+}
+
+void bpm_tick_init(bpm_tick_t *t)
+{
+    zero_bytes(t, (unsigned)sizeof(*t));
+    bpm_tick_reset(t);
+}
+
+static void tick_abort_candidate(bpm_tick_t *t)
+{
+    t->short_run = 0;
+    t->candidate = 0;
+    t->candidate_seconds = 0;
+}
+
+static void tick_on_rise(bpm_tick_t *t, uint32_t edge)
+{
+    int interval_ok = 1;
+    if (t->have_rise) {
+        uint32_t samples = edge - t->last_rise_sample;
+        unsigned ms = (unsigned)((samples * 1000u + BPM_SAMPLE_RATE / 2u) /
+                                 BPM_SAMPLE_RATE);
+        interval_ok = ms >= 850u && ms <= 1150u;
+        if (!interval_ok)
+            tick_abort_candidate(t);
+    }
+    t->last_interval_ok = interval_ok;
+    t->last_rise_sample = edge;
+    t->rise_sample = edge;
+    t->have_rise = 1;
+    t->last_event_sample = t->total_samples;
+}
+
+static void tick_on_fall(bpm_tick_t *t, uint32_t edge)
+{
+    unsigned ms = (unsigned)(((edge - t->rise_sample) * 1000u +
+                              BPM_SAMPLE_RATE / 2u) / BPM_SAMPLE_RATE);
+    if (ms >= 6u && ms <= 28u) {
+        if (!t->last_interval_ok)
+            return;
+        if (t->candidate) {
+            if (t->candidate_seconds < 9u)
+                t->candidate_seconds++;
+            if (t->candidate_seconds >= 3u) {
+                t->sync_pending = 1;
+                t->sync_seconds = t->candidate_seconds;
+                t->candidate = 0;
+                t->candidate_seconds = 0;
+            }
+        }
+        if (t->short_run < 100u)
+            t->short_run++;
+    } else if (ms >= 55u && ms <= 175u) {
+        /* UT1 second pulse: keep waiting for a clean UTC minute. */
+        tick_abort_candidate(t);
+    } else if (ms >= 190u && ms <= 450u) {
+        if (t->short_run >= 3u && t->last_interval_ok) {
+            t->minute_pending = 1;
+            t->candidate = 1;
+            t->candidate_seconds = 0;
+            t->short_run = 0;
+        } else {
+            tick_abort_candidate(t);
+        }
+    } else {
+        tick_abort_candidate(t);
+    }
+}
+
+void bpm_tick_feed(bpm_tick_t *t, const int16_t *samples, unsigned count)
+{
+    for (unsigned i = 0; i < count; ++i) {
+        float sample = (float)samples[i];
+        t->dc += HP_ALPHA * (sample - t->dc);
+        float x = sample - t->dc;
+
+        float nr = t->zr * t->wr - t->zi * t->wi;
+        float ni = t->zr * t->wi + t->zi * t->wr;
+        t->zr = nr;
+        t->zi = ni;
+        if ((t->total_samples & 4095u) == 4095u) {
+            float g = 1.5f - 0.5f * (nr * nr + ni * ni);
+            t->zr *= g;
+            t->zi *= g;
+        }
+        t->fi1 += TICK_LP_ALPHA * (x * t->zr - t->fi1);
+        t->fq1 += TICK_LP_ALPHA * (x * t->zi - t->fq1);
+        t->fi2 += TICK_LP_ALPHA * (t->fi1 - t->fi2);
+        t->fq2 += TICK_LP_ALPHA * (t->fq1 - t->fq2);
+        float m2 = t->fi2 * t->fi2 + t->fq2 * t->fq2;
+        t->peak2 *= TICK_PEAK_DECAY;
+        if (m2 > t->peak2)
+            t->peak2 = m2;
+
+        if (t->last_event_sample &&
+            t->total_samples - t->last_event_sample >
+                3u * BPM_SAMPLE_RATE) {
+            tick_abort_candidate(t);
+            t->have_rise = 0;
+        }
+
+        if (t->peak2 < TICK_PEAK_FLOOR2) {
+            t->high = 0;
+            t->change_samples = 0;
+            t->total_samples++;
+            continue;
+        }
+
+        int want = t->high ? (m2 >= t->peak2 * TICK_HIGH_OFF2)
+                           : (m2 > t->peak2 * TICK_HIGH_ON2);
+        if (want == t->high) {
+            t->change_samples = 0;
+        } else {
+            t->change_samples++;
+            if (t->change_samples >= t->stable_samples) {
+                uint32_t edge = t->total_samples - t->stable_samples;
+                if (!t->high) {
+                    tick_on_rise(t, edge);
+                    t->high = 1;
+                } else {
+                    tick_on_fall(t, edge);
+                    t->high = 0;
+                }
+                t->change_samples = 0;
+            }
+        }
+        t->total_samples++;
+    }
+}
+
+int bpm_tick_take_minute(bpm_tick_t *t)
+{
+    if (!t->minute_pending)
+        return 0;
+    t->minute_pending = 0;
+    return 1;
+}
+
+int bpm_tick_take_sync(bpm_tick_t *t, unsigned *seconds_after_minute)
+{
+    if (!t->sync_pending)
+        return 0;
+    t->sync_pending = 0;
+    if (seconds_after_minute)
+        *seconds_after_minute = t->sync_seconds;
+    return 1;
+}
+
+int bpm_tick_locked(const bpm_tick_t *t)
+{
+    return t->short_run >= 3u || t->candidate;
+}
+
+unsigned bpm_tick_stage(const bpm_tick_t *t)
+{
+    unsigned n = t->candidate ? t->candidate_seconds : t->short_run;
+    return n > 3u ? 3u : n;
 }
