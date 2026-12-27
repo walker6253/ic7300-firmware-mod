@@ -21,6 +21,7 @@
 build/hb_loader_143.dat     ← 本地构建的 1.43 loader（刷一次，改名为 7300_143_L.dat）
 build/CW.BIN                ← 本地构建的 CW 解码应用
 build/FT8.BIN               ← 本地构建的 FT8/FT4 解码与发射应用
+build/BPM.BIN               ← 本地构建的 BPM/WWV 授时应用
 sdcard/homebrew/FT8.CFG     ← 仓库自带配置模板（可自行编辑）
 ```
 
@@ -45,6 +46,7 @@ SD 卡根目录/
 └─ homebrew/
     ├─ CW.BIN                ← 本地构建
     ├─ FT8.BIN               ← 本地构建
+    ├─ BPM.BIN               ← 本地构建
     └─ FT8.CFG               ← 仓库模板
 ```
 
@@ -88,6 +90,19 @@ SD 卡根目录/
 不用再刷固件。把新的 `CW.BIN` 拷进 SD 卡 `\homebrew\` 覆盖掉原来的就行，
 开机后在 Homebrew Apps 里点 CW 即是新版本。（从本版开始 loader 已支持“只接管下半屏”，
 以后单独换 CW.BIN 即可。）
+
+## BPM / WWV 授时（BPM.BIN）
+
+1. 把 `BPM.BIN` 放进 SD 卡 `\homebrew\`，在 **Homebrew Apps → BPM** 打开。
+2. 默认选择 **中国 BPM 5 MHz**；进入后会自动把当前 VFO 切到 5 MHz 并设为 AM。
+   用界面左右箭头可切换中国 BPM 5 / 10 / 15 / 2.5 MHz 和美国 WWV 5 / 10 / 15 / 20 MHz，
+   切换时同样自动改频率和模式。
+3. 收到稳定授时信号后点右侧 **CALIBRATE**。等待一个完整有效帧（通常 1–2 分钟），
+   界面显示 `SYNCED` 后，1.43 的 RTC 已写入解码出的 UTC 时间；这是 FT8/FT4
+   使用的同一时钟。主屏如果要显示本地时间，请保留电台原厂的 UTC Offset 设置。
+4. 点击 **RESTORE** 恢复进入前的频率、模式和 DATA 状态；直接按机身 **EXIT** 或点
+   界面 **EXIT** 也会先恢复再退出。应用不修改 Flash 或固件。
+5. 以后更新 BPM 只需替换 SD 卡里的 `BPM.BIN`，不用再刷 loader。
 
 ## FT8 / FT4 解码与发射（FT8.BIN）
 

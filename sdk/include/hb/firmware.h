@@ -85,6 +85,23 @@ struct fw_dirent {                      /* 0x34 bytes */
  * binary fields (not BCD).  The radio updates this once per second. */
 #define fw_rtc_snapshot         FW_FN(0x20047778u, void, (uint8_t *out))
 
+/* Write the RX-8803 RTC through the stock 1.43 update path (body 0x20051b88).
+ * bcd[7] is packed BCD in { year-2000, month, day, weekday, hour, minute,
+ * second } order.  weekday is binary 1=Sunday .. 7=Saturday.  Pass second
+ * argument 0, matching the stock SET > Time Set confirmation path. */
+#define fw_rtc_set_bcd          FW_FN(0x20051b88u, void, (const uint8_t *bcd, int aux))
+
+/* ---- CI-V ------------------------------------------------------------------------------
+ * Feed one complete frame through the stock 1.43 parser and dispatcher.  The
+ * parser takes (byte, reset): pass reset=1 once before a frame, then reset=0
+ * for each byte.  The dispatcher consumes the staged frame through the normal
+ * CI-V handler table.  It does not write firmware or Flash. */
+#define fw_civ_frame_rx_byte    FW_FN(0x2001099cu, void, (uint8_t byte, int reset))
+#define fw_civ_dispatch_pending FW_FN(0x2000b258u, void, (void))
+#define FW_CIV_RXBUF            ((volatile uint8_t *)0x20396ad4u)
+#define FW_CIV_DRIVER           ((volatile uint8_t *)0x20390039u)
+#define FW_CIV_OWN_ADDRESS      (*(volatile uint8_t *)0x203de525u)
+
 /* ---- VDC5 channel 0 graphics planes (sdk/runtime/gfx.c; RZ/A1H HW manual ch. 35) -------
  * The firmware draws its UI into GR2 (RGB565 480x272, AB1 DISP_SEL = BLEND); GR0/GR1 are
  * off and GR3 -- the top of the fixed GR0 < GR1 < GR2 < GR3 stack -- is left at LOWER, i.e.

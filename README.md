@@ -1,12 +1,13 @@
-# IC-7300 1.43 Homebrew：CW 解码与 FT8/FT4
+# IC-7300 1.43 Homebrew：CW、FT8/FT4 与 BPM/WWV 授时
 
 [![CI](https://github.com/walker6253/ic7300-cw-143/actions/workflows/ci.yml/badge.svg)](https://github.com/walker6253/ic7300-cw-143/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-面向 IC-7300 v1.43 的非官方 SD 卡应用集合，包含两个互相独立的程序：
+面向 IC-7300 v1.43 的非官方 SD 卡应用集合，包含三个互相独立的程序：
 
 - `CW.BIN`：实时 CW 解码、速度/滤波/显示设置与下半屏波形界面。
 - `FT8.BIN`：FT8/FT4 解码、发射、自动通联、发送列表、ADIF 日志和 SD 卡配置文件。
+- `BPM.BIN`：中国 BPM / 美国 WWV 短波授时解码与电台 UTC 时钟校准。
 
 应用保留 IC-7300 上半屏的原厂频率界面，只接管下半屏和对应按钮。本项目独立开发，
 与 Icom Inc. 无关联。
@@ -126,6 +127,22 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
 - `LOG` 页面扫描 `\homebrew` 下的日文件并按时间合并，最新记录在最上方；支持中英文
   表头和 `MULTI` 跨页。
 
+### BPM / WWV 授时
+
+- `BPM.BIN` 是独立应用，不读取或修改 CW/FT8 的配置文件。
+- 默认选择 `CHINA BPM 5M`；进入应用会自动把当前 VFO 切到目标频率并设为 AM，
+  切换选项时也会立即自动切台。
+- 内置中国 BPM 5 / 10 / 15 / 2.5 MHz，以及美国 WWV 5 / 10 / 15 / 20 MHz。
+- 从 AM 解调音频中检测 100 Hz / 125 Hz 时码副载波，按 BPM 200/500/800 ms 和
+  WWV 170/470/770 ms 脉宽解码完整的年、月、日、时、分及 UTC 校时帧。
+- 点击 `CALIBRATE` 后等待完整有效帧，收到后把 UTC 时间写入 1.43 RTC；
+  中国 BPM 的 UT1 分钟（25–29、55–59）会跳过，避免 DUT1 偏差。
+- 写入的是电台 RTC 的 UTC 时间，与 FT8/FT4 使用同一时钟；主屏如需显示本地时间，
+  请使用电台原厂的 `UTC Offset` 设置。
+- 校时期间显示当前帧秒数、信号质量和进度条；通常需要等待约 1–2 分钟。
+- 点击 `RESTORE`、机身 `EXIT` 或界面 `EXIT` 会恢复进入前的频率、模式和 DATA 状态；
+  只通过原厂 CI-V 和 RTC 接口改变运行状态，不写 Flash 或固件。
+
 ### SD 卡配置文件
 
 程序启动时读取 `\homebrew\FT8.CFG`；文件不存在时自动生成默认模板。模板同时保存在
@@ -203,6 +220,15 @@ loader 还会在 `MENU > SET > SD Card` 注册 `Homebrew Apps` 页面，扫描
 - **持久化**：配置文件和 ADIF 日志通过固件文件 RPC 读写 SD 卡；日志按呼号与日期分文件，
   追加写入，不覆盖既有记录。
 
+### BPM / WWV 授时信号链
+
+- 12 kHz 接收音频经隔直和高通后，与 100 Hz / 125 Hz 副载波正交混频；两路并联的
+  窄带低通提取包络，自适应峰值跟踪、迟滞比较和 50 ms 消抖得到脉冲起止时刻。
+- 以 1 秒周期和 2 秒分钟间隔锁定 60 秒帧，按脉宽区分 0 / 1 / 位置标记，校验 6 个
+  位置标记、15 个固定零位和 BCD 字段后再输出 UTC。
+- 进入应用时记录原 VFO 频率和模式；频率、AM 模式与退出恢复全部通过 1.43 原厂
+  CI-V 分发器和 VFO 状态完成。
+
 ## 构建
 
 ### 环境
@@ -226,18 +252,19 @@ cp /path/to/7300_143.dat firmware/7300_143.dat
 python3 sdk/loader/build.py firmware/7300_143.dat build/hb_loader_143.dat
 python3 sdk/tools/build_app.py -o build/CW.BIN app/main.c app/resample/resample.c
 python3 sdk/tools/build_ft8.py -o build/FT8.BIN
+python3 sdk/tools/build_app.py -o build/BPM.BIN app-bpm/main.c app-bpm/bpm_decode.c
 ```
 
-CI 会自动编译 `CW.BIN` 和 `FT8.BIN`；原厂固件和生成物不会进入 Git。
+CI 会自动编译 `CW.BIN`、`FT8.BIN` 和 `BPM.BIN`；原厂固件和生成物不会进入 Git。
 
 ### 安装到电台
 
 1. 备份 SD 卡、电台设置和原版 `7300_143.dat`。
 2. 将 `build/hb_loader_143.dat` 改名为 `7300_143_L.dat`，放入 SD 卡 `IC-7300/`，通过
    `MENU > SET > SD Card > Firmware Update` 刷写一次。
-3. 将 `build/CW.BIN`、`build/FT8.BIN` 和
+3. 将 `build/CW.BIN`、`build/FT8.BIN`、`build/BPM.BIN` 和
    [`sdcard/homebrew/FT8.CFG`](sdcard/homebrew/FT8.CFG) 放入 SD 卡 `\homebrew\`。
-4. 以后更新应用只需替换 `CW.BIN` 或 `FT8.BIN`，不需要重刷 loader。
+4. 以后更新应用只需替换对应 `.BIN`，不需要重刷 loader。
 
 完整步骤、安全注意事项和回退方法见 [INSTALL_真机.md](INSTALL_真机.md)。
 
@@ -247,6 +274,7 @@ CI 会自动编译 `CW.BIN` 和 `FT8.BIN`；原厂固件和生成物不会进入
 ic7300-cw-143/
 ├─ app/                       CW 解码应用
 ├─ app-ft8/                   FT8/FT4 解码、发射和完整界面
+├─ app-bpm/                   BPM/WWV 授时解码与界面
 ├─ sdk/                       1.43 适配的 loader、运行时、头文件与构建脚本
 ├─ third_party/               构建所需第三方源码
 ├─ tools/icom_fw/             固件容器解析与重打包工具
@@ -258,9 +286,10 @@ ic7300-cw-143/
 
 ## 验证
 
-- GitHub Actions：编译 CW 与 FT8/FT4 应用。
+- GitHub Actions：编译 CW、FT8/FT4 与 BPM/WWV 应用。
 - 模拟器：CW/FT8/FT4 解码、中英文界面、菜单、MULTI、发射音频、ALC 链路、
-  自动/手动 QSO、发送列表、SD 配置、ADIF 日志和日志查询。
+  自动/手动 QSO、发送列表、SD 配置、ADIF 日志和日志查询；BPM 125 Hz、
+  BPM 100 Hz、WWV 100 Hz 合成时码与自动切频/退出恢复。
 - 真机：CW 解码、FT8/FT4 接收与发射、USB-D 音频、ALC、功率输出、QSO 日志以及
   原厂菜单/频率/模式交互。
 
