@@ -546,6 +546,8 @@ void bpm_tick_reset(bpm_tick_t *t)
     t->short_run = 0;
     t->candidate = 0;
     t->candidate_seconds = 0;
+    t->short_pending = 0;
+    t->short_events = 0;
     t->minute_pending = 0;
     t->sync_pending = 0;
     t->sync_seconds = 0;
@@ -589,6 +591,8 @@ static void tick_on_fall(bpm_tick_t *t, uint32_t edge)
     if (ms >= 6u && ms <= 28u) {
         if (!t->last_interval_ok)
             return;
+        t->short_pending = 1;
+        t->short_events++;
         if (t->candidate) {
             if (t->candidate_seconds < 9u)
                 t->candidate_seconds++;
@@ -684,6 +688,14 @@ int bpm_tick_take_minute(bpm_tick_t *t)
     if (!t->minute_pending)
         return 0;
     t->minute_pending = 0;
+    return 1;
+}
+
+int bpm_tick_take_short(bpm_tick_t *t)
+{
+    if (!t->short_pending)
+        return 0;
+    t->short_pending = 0;
     return 1;
 }
 

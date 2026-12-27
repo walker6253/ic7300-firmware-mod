@@ -83,6 +83,8 @@ typedef struct {
     unsigned short_run;
     int candidate;
     unsigned candidate_seconds;
+    int short_pending;
+    uint32_t short_events;
     int minute_pending;
     int sync_pending;
     unsigned sync_seconds;
@@ -103,6 +105,7 @@ void bpm_tick_init(bpm_tick_t *t);
 void bpm_tick_reset(bpm_tick_t *t);
 void bpm_tick_feed(bpm_tick_t *t, const int16_t *samples, unsigned count);
 int bpm_tick_take_minute(bpm_tick_t *t);
+int bpm_tick_take_short(bpm_tick_t *t);
 int bpm_tick_take_sync(bpm_tick_t *t, unsigned *seconds_after_minute);
 int bpm_tick_locked(const bpm_tick_t *t);
 unsigned bpm_tick_stage(const bpm_tick_t *t);

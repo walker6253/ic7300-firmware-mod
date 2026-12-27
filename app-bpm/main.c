@@ -63,15 +63,6 @@ enum {
 };
 
 static const unsigned bands_per_region[REGION_COUNT] = { 4u, 4u };
-static const char *const timezone_labels[] = {
-    "UTC+8", "UTC+0", "UTC-5", "UTC-8"
-};
-static const int timezone_offsets_min[] = { 480, 0, -300, -480 };
-enum {
-    TIMEZONE_COUNT =
-        (int)(sizeof(timezone_offsets_min) /
-              sizeof(timezone_offsets_min[0]))
-};
 
 static bpm_decoder_t g_decoder;
 static bpm_tick_t g_tick;
@@ -80,7 +71,6 @@ static int g_page = PAGE_MAIN;
 static int g_lang_zh = 1;
 static int g_region = REGION_CN;
 static unsigned g_band_index[REGION_COUNT];
-static unsigned g_timezone_index;
 static int g_calibrating;
 static int g_cal_result;
 static int g_tune_fail;
@@ -90,7 +80,11 @@ static bpm_time_t g_last_time;
 static bpm_time_t g_mark_base;
 static int g_mark_base_valid;
 static int g_have_rx_time;
+static int g_rx_source;
 static uint32_t g_rx_anchor_ms;
+static uint8_t g_rtc_last_sec;
+static int g_rtc_sec_seen;
+static uint32_t g_rtc_sec_change_ms;
 
 static int g_have_original;
 static uint32_t g_original_freq;
@@ -548,23 +542,42 @@ static void add_time_minutes(bpm_time_t *t, int minutes)
     }
 }
 
-static void capture_mark_minute_base(void)
+static int rtc_snapshot_time(bpm_time_t *t)
 {
     uint8_t raw[7];
     fw_rtc_snapshot(raw);
     if (raw[1] < 1 || raw[1] > 12 || raw[2] < 1 || raw[2] > 31 ||
-        raw[4] >= 24 || raw[5] >= 60 || raw[6] >= 60) {
+        raw[4] >= 24 || raw[5] >= 60 || raw[6] >= 60)
+        return 0;
+    t->is_bpm = 1;
+    t->year = 2000u + raw[0];
+    t->month = raw[1];
+    t->day = raw[2];
+    t->hour = raw[4];
+    t->minute = raw[5];
+    t->second = raw[6];
+    return 1;
+}
+
+static void rtc_poll_second(uint32_t now)
+{
+    bpm_time_t t;
+    if (!rtc_snapshot_time(&t))
+        return;
+    if (!g_rtc_sec_seen || t.second != g_rtc_last_sec) {
+        g_rtc_sec_seen = 1;
+        g_rtc_last_sec = (uint8_t)t.second;
+        g_rtc_sec_change_ms = now;
+    }
+}
+
+static void capture_mark_minute_base(void)
+{
+    bpm_time_t t;
+    if (!rtc_snapshot_time(&t)) {
         g_mark_base_valid = 0;
         return;
     }
-    bpm_time_t t;
-    t.is_bpm = 1;
-    t.year = 2000u + raw[0];
-    t.month = raw[1];
-    t.day = raw[2];
-    t.hour = raw[4];
-    t.minute = raw[5];
-    t.second = raw[6];
     if (t.second >= 30u)
         add_time_minutes(&t, 1);
     t.second = 0;
@@ -581,11 +594,30 @@ static int mark_time_now(unsigned seconds_after_minute, bpm_time_t *out)
     return 1;
 }
 
-static void latch_received_time(const bpm_time_t *t, uint32_t now)
+static int fast_tick_time(uint32_t now, bpm_time_t *out)
+{
+    rtc_poll_second(now);
+    if (!rtc_snapshot_time(out))
+        return 0;
+    /* A pulse within 600 ms after the RTC rolled means the RTC is already
+     * close or slightly fast; otherwise the pulse marks the next second. */
+    if (g_rtc_sec_seen && (uint32_t)(now - g_rtc_sec_change_ms) > 600u) {
+        out->second++;
+        if (out->second >= 60u) {
+            out->second = 0;
+            add_time_minutes(out, 1);
+        }
+    }
+    return 1;
+}
+
+static void latch_received_time(const bpm_time_t *t, uint32_t now,
+                                int source)
 {
     g_last_time = *t;
     g_rx_anchor_ms = now;
     g_have_rx_time = 1;
+    g_rx_source = source;
 }
 
 static int received_now(bpm_time_t *out)
@@ -628,6 +660,8 @@ static void reload_station(void)
     bpm_decoder_reset_stream(&g_decoder, s->is_bpm);
     bpm_tick_reset(&g_tick);
     g_mark_base_valid = 0;
+    g_rx_source = 0;
+    g_rtc_sec_seen = 0;
     g_calibrating = 0;
     g_cal_result = 0;
     g_restored = 0;
@@ -681,9 +715,9 @@ static char *put_datetime(char *p, const bpm_time_t *t)
     return p;
 }
 
-static void format_local_line(char *out)
+static void format_rtc_line(char *out)
 {
-    char *p = put_str(out, tr("LOCAL ", "本地时间 "));
+    char *p = put_str(out, tr("RTC ", "RTC时间 "));
     uint8_t t[7];
     fw_rtc_snapshot(t);
     if (t[1] < 1 || t[1] > 12 || t[2] < 1 || t[2] > 31 ||
@@ -699,8 +733,8 @@ static void format_local_line(char *out)
     now.hour = t[4];
     now.minute = t[5];
     now.second = t[6];
-    add_time_minutes(&now, timezone_offsets_min[g_timezone_index]);
     p = put_datetime(p, &now);
+    p = put_str(p, " UTC");
     *p = 0;
 }
 
@@ -794,8 +828,8 @@ static void draw_rail_key(hb_canvas *c, int y, int h,
                           hb_color fill, hb_color text)
 {
     draw_key(c, RAIL_X, y, RAIL_W, h, fill, col_border);
-    int size = g_lang_zh ? (h >= 28 ? 14 : 11) : (h >= 28 ? 11 : 10);
-    int baseline = y + (h >= 28 ? 21 : h - 6);
+    int size = g_lang_zh && h >= 28 ? 14 : 11;
+    int baseline = y + h / 2 + 5;
     draw_text(c, RAIL_X + RAIL_W / 2, baseline, tr(en, zh), size, text, 1);
 }
 
@@ -811,10 +845,10 @@ static void draw_main_page(hb_canvas *c)
     draw_text(c, 186, 188, g_lang_zh ? s->label_zh : s->label_en,
               12, col_white, 1);
 
-    char local[48], rx[48];
-    format_local_line(local);
+    char rtc[48], rx[48];
+    format_rtc_line(rtc);
     format_rx_line(rx);
-    draw_text(c, 8, 214, local, 11, col_white, 0);
+    draw_text(c, 8, 214, rtc, 11, col_white, 0);
     draw_text(c, 8, 232, rx, 11, col_white, 0);
 
     uint32_t now = hb_millis();
@@ -863,28 +897,23 @@ static void draw_settings_page(hb_canvas *c)
     draw_text(c, 240, TITLE_TOP + 14,
               tr("SETTINGS", "设置"), 14, col_white, 1);
 
-    draw_key(c, 4, 170, 364, 23, col_panel, col_border);
-    draw_text(c, 12, 186, tr("LANGUAGE", "语言"), 12, col_white, 0);
-    draw_right_label(c, 360, 186, g_lang_zh ? "中文" : "EN", 12, col_green);
+    draw_key(c, 4, 170, 364, 28, col_panel, col_border);
+    draw_text(c, 12, 188, tr("LANGUAGE", "语言"), 12, col_white, 0);
+    draw_right_label(c, 360, 188, g_lang_zh ? "中文" : "EN", 12, col_green);
 
-    draw_key(c, 4, 195, 364, 23, col_panel, col_border);
-    draw_text(c, 12, 211, tr("REGION", "国家"), 12, col_white, 0);
-    draw_right_label(c, 360, 211,
+    draw_key(c, 4, 203, 364, 28, col_panel, col_border);
+    draw_text(c, 12, 221, tr("REGION", "国家"), 12, col_white, 0);
+    draw_right_label(c, 360, 221,
                      g_region == REGION_CN
                          ? tr("CHINA BPM", "中国 BPM")
                          : tr("USA WWV", "美国 WWV"),
                      12, col_green);
 
-    draw_key(c, 4, 220, 364, 23, col_panel, col_border);
-    draw_text(c, 12, 236, tr("FREQ", "频率"), 12, col_white, 0);
-    draw_right_label(c, 360, 236, band_text(current_station()), 12, col_green);
+    draw_key(c, 4, 236, 364, 28, col_panel, col_border);
+    draw_text(c, 12, 254, tr("FREQ", "频率"), 12, col_white, 0);
+    draw_right_label(c, 360, 254, band_text(current_station()), 12, col_green);
 
-    draw_key(c, 4, 245, 364, 23, col_panel, col_border);
-    draw_text(c, 12, 261, tr("TIMEZONE", "时区"), 12, col_white, 0);
-    draw_right_label(c, 360, 261, timezone_labels[g_timezone_index],
-                     12, col_green);
-
-    draw_rail_key(c, 170, 26, "BACK", "返回", col_panel, col_white);
+    draw_rail_key(c, 170, 28, "BACK", "返回", col_panel, col_white);
 }
 
 static void render(void)
@@ -926,23 +955,16 @@ static void cycle_band(void)
     cycle_band_step(1);
 }
 
-static void cycle_timezone(void)
-{
-    g_timezone_index = (g_timezone_index + 1u) % (unsigned)TIMEZONE_COUNT;
-}
-
 static void handle_touch(int x, int y, int *exit_now)
 {
     if (g_page == PAGE_SETTINGS) {
-        if (point_in(x, y, 4, 170, 364, 23)) {
+        if (point_in(x, y, 4, 170, 364, 28)) {
             g_lang_zh = !g_lang_zh;
-        } else if (point_in(x, y, 4, 195, 364, 23)) {
+        } else if (point_in(x, y, 4, 203, 364, 28)) {
             toggle_region();
-        } else if (point_in(x, y, 4, 220, 364, 23)) {
+        } else if (point_in(x, y, 4, 236, 364, 28)) {
             cycle_band();
-        } else if (point_in(x, y, 4, 245, 364, 23)) {
-            cycle_timezone();
-        } else if (point_in(x, y, RAIL_X, 170, RAIL_W, 26)) {
+        } else if (point_in(x, y, RAIL_X, 170, RAIL_W, 28)) {
             g_page = PAGE_MAIN;
         }
         return;
@@ -997,11 +1019,12 @@ int main(void)
         }
 
         uint32_t now = hb_millis();
+        rtc_poll_second(now);
         if (bpm_tick_take_minute(&g_tick))
             capture_mark_minute_base();
         bpm_time_t decoded;
         if (bpm_decoder_take(&g_decoder, &decoded)) {
-            latch_received_time(&decoded, now);
+            latch_received_time(&decoded, now, 3);
             if (g_calibrating) {
                 apply_utc_time(&decoded);
                 g_calibrating = 0;
@@ -1012,10 +1035,24 @@ int main(void)
         unsigned mark_seconds;
         if (bpm_tick_take_sync(&g_tick, &mark_seconds)) {
             bpm_time_t mark_time;
-            if (mark_time_now(mark_seconds, &mark_time)) {
-                latch_received_time(&mark_time, now);
+            if (g_rx_source < 3 &&
+                mark_time_now(mark_seconds, &mark_time)) {
+                latch_received_time(&mark_time, now, 2);
                 if (g_calibrating) {
                     apply_utc_time(&mark_time);
+                    g_calibrating = 0;
+                    g_cal_result = 2;
+                    g_cal_ok_until = now + 8000u;
+                }
+            }
+        }
+        if (current_station()->is_bpm && bpm_tick_take_short(&g_tick) &&
+            g_rx_source < 2 && bpm_tick_locked(&g_tick)) {
+            bpm_time_t fast_time;
+            if (fast_tick_time(now, &fast_time)) {
+                latch_received_time(&fast_time, now, 1);
+                if (g_calibrating) {
+                    apply_utc_time(&fast_time);
                     g_calibrating = 0;
                     g_cal_result = 2;
                     g_cal_ok_until = now + 8000u;
@@ -1025,6 +1062,8 @@ int main(void)
         if (!selected_matches()) {
             bpm_tick_reset(&g_tick);
             g_mark_base_valid = 0;
+            g_rx_source = 0;
+            g_rtc_sec_seen = 0;
             g_have_rx_time = 0;
             if (g_calibrating) {
                 g_calibrating = 0;
