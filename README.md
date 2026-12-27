@@ -43,7 +43,7 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
 - 下半屏显示 4 行绿色译文字符，满行时自动上滚。
 - 波形窗显示约 640 ms 音频包络；频谱窗显示 300–1250 Hz 分析结果和瀑布图。
 - `< 1 >` / `< 2 >` 翻页，`HOLD/CLR` 短按冻结、长按清空，`ADJ` 调整阈值/滤波/速度，
-  `SET` 调整 FFT、波形和文字颜色。
+  `TX MEM` 打开原厂 KEYER 发送存储页（M1–M8），`SET` 调整 FFT、波形和文字颜色。
 - CW 模式下仍可使用电台的频率旋钮、频率输入、模式切换、MENU 和 FUNCTION。电台自身
   弹出菜单或对话框时，CW 面板自动隐藏，退出弹窗后恢复。
 

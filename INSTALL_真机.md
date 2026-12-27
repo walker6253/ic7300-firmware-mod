@@ -79,6 +79,7 @@ SD 卡根目录/
 4. 底部软键（和 IC-705 的 CW DECODE 页一样）：
    - `< 1 >` / `< 2 >`：翻页
    - `HOLD/CLR`：短按 = 冻结/恢复；按住约 1 秒 = 清空
+   - `TX MEM`：打开原厂 KEYER 发送存储页（M1–M8），点报文槽即可由原厂自动键发送
    - `ADJ`（第 2 页）：进入调整页（THRESH 阈值 / FILTER 滤波 / SPEED 速度）
    - `SET`：打开 `CW DECODE SET` 颜色设置页（FFT / 波形 / RX 文字三个颜色，R/G/B 通道，
      点 `DEF` 复位、点 `SET` 退回）

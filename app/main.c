@@ -197,6 +197,8 @@ static void *mem_move(void *dst, const void *src, size_t n)
 
 /* Stock TX flag: while transmitting the RX tap can carry our own CW sidetone. */
 #define FW_TX ((*(volatile uint8_t *)0x203902d4u) >> 7)
+/* Stock KEYER transmit-memory screen: M1-M8 stored CW messages and EDIT/SET. */
+#define FW_KEYER_MEMORY_SCREEN 0x0du
 
 static unsigned receive_advance(unsigned char ch)
 {
@@ -364,7 +366,6 @@ static void feed_audio(const int16_t *in, int n)
 static const uint16_t color_title_bg = 0x2941;   /* 41,40,41 */
 static const uint16_t color_border = 0x4a49;     /* 74,73,74 */
 static const uint16_t color_white = 0xffff;
-static const uint16_t color_grey = 0x8410;       /* 128,128,128: disabled key label */
 
 /* ---- UI state, shared with the touch handler (main_tail.c) ---------------------- */
 enum { SPEED_AUTO, SPEED_LOCK, SPEED_MANUAL };
@@ -804,7 +805,7 @@ static void render(void)
         draw_key_box(c, 2, SET_Y);            draw_key_label(c, "< 1 >", 0, color_white);
         draw_key_box(c, 2 + KEY_STEP, SET_Y); draw_key_label(c, "HOLD/CLR", 1, color_white);
         /* key 2 (x = 194) is intentionally empty, as on the 705 page one */
-        draw_key_box(c, 2 + 3 * KEY_STEP, SET_Y); draw_key_label(c, "TX MEM", 3, color_grey);
+        draw_key_box(c, 2 + 3 * KEY_STEP, SET_Y); draw_key_label(c, "TX MEM", 3, color_white);
     }
     if (!g_adjust) {
         draw_key_box(c, 2 + 4 * KEY_STEP, SET_Y);
@@ -916,6 +917,10 @@ static void cw_tap(int x, int y)
         g_adjust ^= 1;
         g_setup = SETUP_NONE;
         g_speed_picker = 0;
+    } else if (!g_adjust && !g_menu_two && col == 3) {
+        g_setup = SETUP_NONE;
+        g_speed_picker = 0;
+        fw_operating_mode_change_dispatch(FW_KEYER_MEMORY_SCREEN);
     } else if (!g_adjust && col == 0) {
         g_menu_two ^= 1;
         g_setup = SETUP_NONE;
