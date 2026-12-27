@@ -223,15 +223,18 @@ static uint32_t tone_present(const int16_t *pcm) {
     static const int32_t coeff[] = {7686, 7568, 7440, 7299, 7147, 6985, 6811, 6627, 6433};
     uint32_t energy = 0;
     for (uint32_t i = 0; i < 80; ++i) {
-        int32_t x = pcm[i] >> 6;
+        int32_t x = pcm[i] >> 4;
         energy += x * x;
     }
-    if (energy < 18000)
+    /* Keep two more low-level bits than the 705 lab path (>>4 instead of >>6).
+     * The 7300 RX tap runs well below full scale; a low silence guard is enough
+     * because the tonal ratio below rejects ordinary broadband noise. */
+    if (energy < 2048)
         return 0;
     for (uint32_t bin = 0; bin < sizeof coeff / sizeof *coeff; ++bin) {
         int32_t a = 0, b = 0;
         for (uint32_t i = 0; i < 80; ++i) {
-            int32_t next = (pcm[i] >> 6) + ((coeff[bin] * a) >> 12) - b;
+            int32_t next = (pcm[i] >> 4) + ((coeff[bin] * a) >> 12) - b;
             b = a;
             a = next;
         }

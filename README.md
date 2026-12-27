@@ -37,7 +37,9 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
 
 - 对 8 kHz 接收音频进行 9 频点 Goertzel 检测，并通过自适应点划时长状态机完成 CW
   解码。
-- 默认识别 600 Hz 音调；支持 `AUTO`、`WIDE` 和 `FIX` 滤波模式。
+- 默认识别 600 Hz 音调；支持 `AUTO`、`WIDE` 和 `FIX` 滤波模式。`WIDE` 针对
+  IC-7300 的 RX 音频电平保留了更多低电平量化位并降低静音门限，避免低音量下漏检；
+  `AUTO` 和 `FIX` 的自适应门限逻辑不受影响。
 - 下半屏显示 4 行绿色译文字符，满行时自动上滚。
 - 波形窗显示约 640 ms 音频包络；频谱窗显示 300–1250 Hz 分析结果和瀑布图。
 - `< 1 >` / `< 2 >` 翻页，`HOLD/CLR` 短按冻结、长按清空，`ADJ` 调整阈值/滤波/速度，

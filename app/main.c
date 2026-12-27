@@ -1,9 +1,10 @@
 /* CW DECODE for the IC-7300 (homebrew app, ABI v4 SDK).
  *
- * Decoder: the IC-705 CW decoder core (cw-arm.c, unchanged) - 9-bin Goertzel tone
- * detector + adaptive dot/dash timing state machine.  The IC-7300 RX audio tap is
- * 12 kHz mono int16 (hb_audio_open); the 705 decoder runs at 8 kHz / 80-sample
- * blocks, so every input sample goes through ICAP's 12k->8k FIR resampler first.
+ * Decoder: the IC-705 CW decoder core (cw-arm.c) - 9-bin Goertzel tone detector +
+ * adaptive dot/dash timing state machine, with a lower WIDE silence gate for the
+ * IC-7300's lower-level RX tap.  The IC-7300 RX audio tap is 12 kHz mono int16
+ * (hb_audio_open); the 705 decoder runs at 8 kHz / 80-sample blocks, so every
+ * input sample goes through ICAP's 12k->8k FIR resampler first.
  */
 #include <stdbool.h>
 #include <stdint.h>
