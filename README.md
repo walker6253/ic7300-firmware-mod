@@ -111,6 +111,9 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
   自动翻页。支持 `MY CALL`、`MY GRID`、`TX SLOT`、`TX TONE`、`LANGUAGE`、
   `CQ FILTER`、`FT MODE`、`DISTANCE`、`REPLY FAIL MAX`、
   `CQ AFTER FAIL`。
+- 按钮和设置菜单统一采用与 `BPM.BIN` 相同的深色面板、1 px 灰色描边和平面样式；
+  停止/切断使用红色平面按钮，设置菜单每行独立描边、白色标签、绿色数值，
+  `MULTI` 选中行使用绿色边框。
 - 在守听列表、发送列表、QSO 日志和设置菜单中旋转 `MULTI` 可移动选中项并自动翻页；
   按下 `MULTI` 时打开原厂 RF POWER / MIC GAIN / COMP / MONITOR 弹窗，此时 FT8 面板
   保留在左侧 374 px 区域，关闭弹窗后恢复全宽。

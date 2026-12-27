@@ -1349,6 +1349,19 @@ static void capture_finish_live(void)
 }
 
 /* ---- panel drawing ------------------------------------------------------- */
+static const hb_color ui_bg       = HB_RGB(5, 7, 9);
+static const hb_color ui_title    = HB_RGB(41, 40, 41);
+static const hb_color ui_border   = HB_RGB(74, 73, 74);
+static const hb_color ui_panel    = HB_RGB(17, 21, 25);
+static const hb_color ui_white    = HB_RGB(245, 248, 250);
+static const hb_color ui_dim      = HB_RGB(150, 160, 170);
+static const hb_color ui_green    = HB_RGB(76, 220, 128);
+static const hb_color ui_amber    = HB_RGB(255, 188, 63);
+static const hb_color ui_red      = HB_RGB(240, 72, 72);
+static const hb_color ui_selected = HB_RGB(22, 44, 34);
+static const hb_color ui_disabled = HB_RGB(12, 15, 19);
+static const hb_color ui_disabled_border = HB_RGB(48, 52, 57);
+
 static uint16_t gray565(int v)
 {
     return (uint16_t)(((v >> 3) << 11) | ((v >> 2) << 5) | (v >> 3));
@@ -1356,61 +1369,22 @@ static uint16_t gray565(int v)
 
 static void draw_key(hb_canvas *c, int x, int y, int w, int h, int disabled)
 {
-    for (int row = 0; row < h; row++) {
-        int yy = y + row;
-        if (yy < 0 || yy >= c->h)
-            continue;
-        hb_color *dst = c->pixels + yy * c->stride;
-        int level = 100 - (row * 44) / (h - 1);
-        if (disabled)
-            level /= 2;
-        uint16_t mid = gray565(level);
-        uint16_t edge = gray565(level + (disabled ? 6 : 18));
-        for (int col = 0; col < w; col++) {
-            int xx = x + col;
-            if (xx < 0 || xx >= c->w)
-                continue;
-            uint16_t v = mid;
-            if (row == 0)
-                v = edge;
-            else if (row == h - 1)
-                v = gray565(level - 8);
-            else if (col == 0 || col == w - 1)
-                v = edge;
-            dst[xx] = v;
-        }
-    }
+    hb_color fill = disabled ? ui_disabled : ui_panel;
+    hb_color edge = disabled ? ui_disabled_border : ui_border;
+    fill_rect(c, x, y, w, h, fill);
+    fill_rect(c, x, y, w, 1, edge);
+    fill_rect(c, x, y + h - 1, w, 1, edge);
+    fill_rect(c, x, y, 1, h, edge);
+    fill_rect(c, x + w - 1, y, 1, h, edge);
 }
 
 static void draw_key_red(hb_canvas *c, int x, int y, int w, int h)
 {
-    for (int row = 0; row < h; row++) {
-        int yy = y + row;
-        if (yy < 0 || yy >= c->h)
-            continue;
-        hb_color *dst = c->pixels + yy * c->stride;
-        int level = 100 - (row * 44) / (h - 1);
-        int t = level - 56;
-        if (t < 0)
-            t = 0;
-        else if (t > 44)
-            t = 44;
-        uint16_t mid = HB_RGB(178 + t, 20 + t / 2, 20 + t / 2);
-        uint16_t edge = HB_RGB(205 + t, 32 + t / 2, 32 + t / 2);
-        for (int col = 0; col < w; col++) {
-            int xx = x + col;
-            if (xx < 0 || xx >= c->w)
-                continue;
-            uint16_t v = mid;
-            if (row == 0)
-                v = HB_RGB(255, 86, 86);
-            else if (row == h - 1)
-                v = HB_RGB(142, 14, 14);
-            else if (col == 0 || col == w - 1)
-                v = edge;
-            dst[xx] = v;
-        }
-    }
+    fill_rect(c, x, y, w, h, ui_red);
+    fill_rect(c, x, y, w, 1, ui_border);
+    fill_rect(c, x, y + h - 1, w, 1, ui_border);
+    fill_rect(c, x, y, 1, h, ui_border);
+    fill_rect(c, x + w - 1, y, 1, h, ui_border);
 }
 
 static void key_label_h(hb_canvas *c, int x, int y, int w, int h,
@@ -1423,7 +1397,7 @@ static void key_label_h(hb_canvas *c, int x, int y, int w, int h,
         tw--;
     int tx = x + (w - (int)tw) / 2;
     int ty = y + (h - 14) / 2;
-    uint16_t col = disabled ? gray565(118) : HB_RGB(247, 247, 247);
+    uint16_t col = disabled ? ui_dim : ui_white;
     draw_tile_text(c, tx, ty, s, col, x + w);
 }
 
@@ -1433,7 +1407,7 @@ static void utf8_key_label_h(hb_canvas *c, int x, int y, int w, int h,
     unsigned tw = utf8_text_width(s);
     int tx = x + (w - (int)tw) / 2;
     int ty = y + (h - 15) / 2;
-    uint16_t col = disabled ? gray565(118) : HB_RGB(247, 247, 247);
+    uint16_t col = disabled ? ui_dim : ui_white;
     draw_utf8_text(c, tx, ty, s, col, x + w);
 }
 
@@ -1588,10 +1562,9 @@ static void draw_ft_list_row(hb_canvas *c, const char *text, uint16_t hz,
 static void draw_list(hb_canvas *c)
 {
     /* background for the whole lower panel */
-    fill_rect(c, 0, PANEL_TOP, COL_RIGHT, c->h - PANEL_TOP,
-              HB_RGB(9, 14, 17));
-    fill_rect(c, COL_RIGHT, PANEL_TOP, 73, c->h - PANEL_TOP, HB_RGB(8, 12, 16));
-    fill_rect(c, 0, LIST_HEADER_TOP, COL_RIGHT, HEADER_H, HB_RGB(40, 40, 43));
+    fill_rect(c, 0, PANEL_TOP, COL_RIGHT, c->h - PANEL_TOP, ui_bg);
+    fill_rect(c, COL_RIGHT, PANEL_TOP, 73, c->h - PANEL_TOP, ui_bg);
+    fill_rect(c, 0, LIST_HEADER_TOP, COL_RIGHT, HEADER_H, ui_title);
 
     uint16_t white = HB_RGB(247, 247, 247);
     uint16_t yellow = HB_RGB(247, 215, 148);
@@ -1728,12 +1701,9 @@ static void sent_select_step(int direction)
 
 static void draw_sent_list(hb_canvas *c)
 {
-    fill_rect(c, 0, PANEL_TOP, COL_RIGHT, c->h - PANEL_TOP,
-              HB_RGB(9, 14, 17));
-    fill_rect(c, COL_RIGHT, PANEL_TOP, 73, c->h - PANEL_TOP,
-              HB_RGB(8, 12, 16));
-    fill_rect(c, 0, LIST_HEADER_TOP, COL_RIGHT, HEADER_H,
-              HB_RGB(40, 40, 43));
+    fill_rect(c, 0, PANEL_TOP, COL_RIGHT, c->h - PANEL_TOP, ui_bg);
+    fill_rect(c, COL_RIGHT, PANEL_TOP, 73, c->h - PANEL_TOP, ui_bg);
+    fill_rect(c, 0, LIST_HEADER_TOP, COL_RIGHT, HEADER_H, ui_title);
 
     uint32_t period = slot_period_ms();
     uint32_t clock_ms = radio_clock_ms();
@@ -1821,12 +1791,9 @@ static void qso_report_label(int db, char *out)
 
 static void draw_qso_log(hb_canvas *c)
 {
-    fill_rect(c, 0, PANEL_TOP, COL_RIGHT, c->h - PANEL_TOP,
-              HB_RGB(9, 14, 17));
-    fill_rect(c, COL_RIGHT, PANEL_TOP, 73, c->h - PANEL_TOP,
-              HB_RGB(8, 12, 16));
-    fill_rect(c, 0, LIST_HEADER_TOP, COL_RIGHT, HEADER_H,
-              HB_RGB(40, 40, 43));
+    fill_rect(c, 0, PANEL_TOP, COL_RIGHT, c->h - PANEL_TOP, ui_bg);
+    fill_rect(c, COL_RIGHT, PANEL_TOP, 73, c->h - PANEL_TOP, ui_bg);
+    fill_rect(c, 0, LIST_HEADER_TOP, COL_RIGHT, HEADER_H, ui_title);
 
     uint16_t white = HB_RGB(247, 247, 247);
     uint16_t muted = gray565(138);
@@ -4227,13 +4194,10 @@ static void format_uint(char *dst, unsigned v)
 
 static void draw_menu(hb_canvas *c)
 {
-    fill_rect(c, 0, PANEL_TOP, 480, c->h - PANEL_TOP,
-              HB_RGB(9, 14, 17));
-    fill_rect(c, 0, LIST_HEADER_TOP, COL_RIGHT, HEADER_H, HB_RGB(40, 40, 43));
-    fill_rect(c, COL_RIGHT, PANEL_TOP, 73, c->h - PANEL_TOP, HB_RGB(8, 12, 16));
+    fill_rect(c, 0, PANEL_TOP, 480, c->h - PANEL_TOP, ui_bg);
+    fill_rect(c, 0, LIST_HEADER_TOP, COL_RIGHT, HEADER_H, ui_title);
+    fill_rect(c, COL_RIGHT, PANEL_TOP, 73, c->h - PANEL_TOP, ui_bg);
 
-    uint16_t white = HB_RGB(247, 247, 247);
-    uint16_t value_col = HB_RGB(247, 215, 148);
     const char *title = tr("MENU", "菜单");
     unsigned pages = (MENU_COUNT + MENU_VISIBLE_ROWS - 1u) /
                      MENU_VISIBLE_ROWS;
@@ -4241,7 +4205,7 @@ static void draw_menu(hb_canvas *c)
         g_menu_page = pages - 1u;
     unsigned current_page = 1u + g_menu_page;
     draw_utf8_text(c, 6, LIST_HEADER_TOP + 2,
-                   title, white, 80);
+                   title, ui_white, 80);
     char page_buf[8], pnum[8];
     format_uint(pnum, current_page);
     strcpy(page_buf, pnum);
@@ -4249,10 +4213,10 @@ static void draw_menu(hb_canvas *c)
     format_uint(pnum, pages);
     strcat(page_buf, pnum);
     int page_x = 6 + (int)utf8_text_width(title) + 5;
-    draw_tile_text(c, page_x, LIST_HEADER_TOP + 1, page_buf, white, 160);
+    draw_tile_text(c, page_x, LIST_HEADER_TOP + 1, page_buf, ui_white, 160);
     if (g_notice_until && (int32_t)(g_notice_until - hb_millis()) > 0)
         draw_utf8_text(c, 100, LIST_HEADER_TOP + 2,
-                       tr("CHECK INPUT", "输入错误"), value_col, 280);
+                       tr("CHECK INPUT", "输入错误"), ui_amber, 280);
 
     const char *titles[] = {
         tr("MY CALL", "本台呼号"),
@@ -4291,20 +4255,30 @@ static void draw_menu(hb_canvas *c)
     for (unsigned r = 0; r < show; r++) {
         unsigned i = first + r;
         int y = MENU_Y0 + (int)r * MENU_STEP;
-        fill_rect(c, 4, y, COL_RIGHT - 4, MENU_ROW_H,
-                  (int)i == g_menu_selected ? HB_RGB(32, 78, 58)
-                                            : HB_RGB(16, 31, 42));
-        fill_rect(c, 4, y + MENU_STEP - 1, COL_RIGHT - 4, 1, HB_RGB(41, 56, 69));
-        draw_utf8_text(c, 10, y + 7, titles[i], white, 235);
+        int selected = (int)i == g_menu_selected;
+        draw_key(c, 4, y, COL_RIGHT - 4, MENU_ROW_H, 0);
+        if (selected) {
+            fill_rect(c, 5, y + 1, COL_RIGHT - 10, MENU_ROW_H - 2,
+                      ui_selected);
+            fill_rect(c, 4, y, COL_RIGHT - 4, 1, ui_green);
+            fill_rect(c, 4, y + MENU_ROW_H - 1, COL_RIGHT - 4, 1, ui_green);
+            fill_rect(c, 4, y, 1, MENU_ROW_H, ui_green);
+            fill_rect(c, COL_RIGHT - 5, y, 1, MENU_ROW_H, ui_green);
+        }
+        draw_utf8_text(c, 12, y + 7, titles[i], ui_white, 235);
         if (i == 3 || i == 8) {
             /* Stepper rows: minus / value / plus, split at MENU_STEP_X. */
-            draw_utf8_text(c, 254, y + 7, "-", white, 300);
+            draw_utf8_text(c, 254, y + 7, "-", ui_white, 300);
             int vw = ascii_text_width(values[i]);
             draw_utf8_text(c, MENU_STEP_X - vw / 2, y + 7, values[i],
-                           value_col, 374);
-            draw_utf8_text(c, 384, y + 7, "+", white, COL_RIGHT - 2);
+                           ui_green, 374);
+            draw_utf8_text(c, 384, y + 7, "+", ui_white, COL_RIGHT - 2);
         } else {
-            draw_utf8_text(c, 250, y + 7, values[i], value_col, COL_RIGHT - 2);
+            int vw = (int)utf8_text_width(values[i]);
+            int vx = COL_RIGHT - 10 - vw;
+            if (vx < 240)
+                vx = 240;
+            draw_utf8_text(c, vx, y + 7, values[i], ui_green, COL_RIGHT - 6);
         }
     }
 
@@ -4316,21 +4290,18 @@ static void draw_menu(hb_canvas *c)
 static void draw_keyboard(hb_canvas *c, const char *title, const char *value,
                           const char *empty_hint)
 {
-    fill_rect(c, 0, PANEL_TOP, 480, c->h - PANEL_TOP,
-              HB_RGB(9, 14, 17));
-    fill_rect(c, 0, LIST_HEADER_TOP, COL_RIGHT, HEADER_H, HB_RGB(40, 40, 43));
-    fill_rect(c, COL_RIGHT, PANEL_TOP, 73, c->h - PANEL_TOP, HB_RGB(8, 12, 16));
+    fill_rect(c, 0, PANEL_TOP, 480, c->h - PANEL_TOP, ui_bg);
+    fill_rect(c, 0, LIST_HEADER_TOP, COL_RIGHT, HEADER_H, ui_title);
+    fill_rect(c, COL_RIGHT, PANEL_TOP, 73, c->h - PANEL_TOP, ui_bg);
 
-    uint16_t white = HB_RGB(247, 247, 247);
-    uint16_t yellow = HB_RGB(247, 215, 148);
     draw_utf8_text(c, 6, LIST_HEADER_TOP + 2,
-                   title, white, 80);
+                   title, ui_white, 80);
     draw_utf8_text(c, 100, LIST_HEADER_TOP + 2,
                    value[0] ? value : empty_hint,
-                   yellow, 300);
+                   ui_green, 300);
     if (g_notice_until && (int32_t)(g_notice_until - hb_millis()) > 0)
         draw_utf8_text(c, 300, LIST_HEADER_TOP + 2,
-                       tr("INVALID", "错误"), yellow, COL_RIGHT - 2);
+                       tr("INVALID", "错误"), ui_amber, COL_RIGHT - 2);
 
     for (int row = 0; row < 4; row++) {
         for (int col = 0; col < 9; col++) {
@@ -4405,9 +4376,9 @@ static void draw_tx_partner_badge(hb_canvas *c)
 
 static void draw_tx_page(hb_canvas *c)
 {
-    fill_rect(c, 0, PANEL_TOP, 480, c->h - PANEL_TOP, HB_RGB(9, 14, 17));
-    fill_rect(c, 0, LIST_HEADER_TOP, COL_RIGHT, HEADER_H, HB_RGB(40, 40, 43));
-    fill_rect(c, COL_RIGHT, PANEL_TOP, 73, c->h - PANEL_TOP, HB_RGB(8, 12, 16));
+    fill_rect(c, 0, PANEL_TOP, 480, c->h - PANEL_TOP, ui_bg);
+    fill_rect(c, 0, LIST_HEADER_TOP, COL_RIGHT, HEADER_H, ui_title);
+    fill_rect(c, COL_RIGHT, PANEL_TOP, 73, c->h - PANEL_TOP, ui_bg);
 
     uint16_t white = HB_RGB(247, 247, 247);
     uint16_t yellow = HB_RGB(247, 215, 148);
