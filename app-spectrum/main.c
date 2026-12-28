@@ -605,6 +605,9 @@ static void shape_buffer(const uint8_t *raw, uint8_t *out)
             break;
         floor++;
     }
+    int cut_floor = floor + 10;
+    if (cut_floor > 255)
+        cut_floor = 255;
 
     for (int i = 0; i < WF_W; ++i) {
         int sum = 0;
@@ -614,9 +617,9 @@ static void shape_buffer(const uint8_t *raw, uint8_t *out)
             if (p >= WF_W) p = WF_W - 1;
             sum += k[j + 3] * raw[p];
         }
-        int h = shape_height((sum + 32) >> 6, floor, D3_BASE, D3_SCALE);
-        if (raw[i] > floor + 10) {
-            int p = shape_height(raw[i], floor, D3_BASE, D3_SCALE);
+        int h = shape_height((sum + 32) >> 6, cut_floor, D3_BASE, D3_SCALE);
+        if (raw[i] > cut_floor) {
+            int p = shape_height(raw[i], cut_floor, D3_BASE, D3_SCALE);
             if (p > h)
                 h = p;
         }
@@ -1221,6 +1224,8 @@ static void draw_vfo_overlay(hb_canvas *c, uint32_t half)
     const hb_color vfo = HB_RGB(255, 32, 32);
     int band = passband_width_hz();
     int bw = (int)((int64_t)band * D3_W / ((int64_t)half * 2));
+    if (bw > D3_W / 4)
+        bw = D3_W / 4;
     if (bw < 1)
         bw = 1;
     int cx = D3_X0 + D3_W / 2;
