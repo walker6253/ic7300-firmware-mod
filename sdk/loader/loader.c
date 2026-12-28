@@ -2,7 +2,7 @@
  *
  * Entry points, patched into the stock firmware by build.py:
  *
- *   hb_menu_action -- the "Homebrew Apps" row in SET > SD Card (a type-3 settings row; the
+ *   hb_menu_action -- the "MODS" row in SET > SD Card (a type-3 settings row; the
  *                     firmware calls it with no arguments on tap). Lists C:\homebrew\*.BIN and
  *                     opens the app picker: a borrowed stock list screen (see below).
  *   hb_idle_hook   -- replaces main_idle_loop's `bl civ_tx_pump`: runs civ_tx_pump as before,
@@ -29,10 +29,20 @@
 
 #define APPS_DIR            "C:\\homebrew"
 #define MAX_APPS            14          /* catalog slots build.py reserves */
-#define APP_CATALOG_FIRST   0x882       /* 0x881 is the Homebrew Apps row itself */
+#define APP_CATALOG_FIRST   0x882       /* 0x881 is the MODS row itself */
 #define PICKER_SCREEN       0x63
 #define PICKER_CATEGORY     0x40
 #define NAME_MAX            13          /* 8.3 + NUL */
+#define FW_ICON_TABLE_V1    0x20335254u
+#define FW_MENU_ICON_SLOT   350u        /* PRESET tile, temporarily redirected */
+#define FW_MENU_ICON_RES    353u        /* widget -> FW_MENU_ICON_SLOT */
+#define FW_MENU_STATE       0x20403f64u
+#define FW_MENU_TOUCH_PAGE  5u
+#define FW_MENU_BG_ORIG     0x200ad950u
+#define FW_MENU_ICON_DRAW   0x200ac2e8u
+#define MODS_TILE_X         7
+#define MODS_TILE_Y         33
+#define MODS_TILE_SIZE      90
 /* Partial grab (input_grab == 2): the CW page owns only the lower panel. Physical keys -- except
  * EXIT, which the app uses to close -- and touches in the upper part of the screen still belong
  * to the radio, exactly like the IC-705 CW DECODE overlay. */
@@ -47,6 +57,14 @@ static struct hb_loader_api g_api = {
 };
 
 static uint32_t g_scratch[9];           /* the open RPCs' 36-byte scratch argument */
+static bool g_mods_menu_touch;
+
+/* Built by sdk/loader/build.py from sdk/loader/mods_icon.py. */
+extern const unsigned char hb_mods_icon[];
+
+/* Build-time patched into the stock Quick-menu table (unused item slot 0). */
+const unsigned char hb_mods_quick_map[4] = { 0x0du, 0x10u, 0x11u, 0x00u };
+const char hb_mods_label[] = "MODS";
 
 /* ---- file loading ----------------------------------------------------------------------- */
 
@@ -219,7 +237,7 @@ static struct {
     uint32_t saved_cursor;
 } g_stock;
 
-static const char g_title[] = "HOMEBREW APPS";
+static const char g_title[] = "MODS";
 static const char g_no_apps[] = "No apps in \\homebrew";
 
 static void hb_app_row_action(void)
@@ -306,6 +324,55 @@ void hb_idle_hook(void)
     }
 }
 
+typedef void (*tile_bg_fn)(int, int, int, int, int);
+typedef void (*widget_icon_fn)(int, int, int, const uint16_t *);
+
+/* Called instead of the blank-tile background draw for MENU page 2 slot 1.
+ * Keep the stock 9-patch tile, then draw the MODS tile through the same stock
+ * element/layout path as the other top-level menu icons. */
+void hb_mods_tile_draw(int layer, int elem, int bg_a, int bg_b, int bg_c)
+{
+    ((tile_bg_fn)FW_MENU_BG_ORIG)(layer, elem, bg_a, bg_b, bg_c);
+    volatile uint32_t *slot =
+        (volatile uint32_t *)(FW_ICON_TABLE_V1 + FW_MENU_ICON_SLOT * 4u);
+    uint32_t saved = *slot;
+    static const uint16_t zero_offsets[2] = { 0, 0 };
+    *slot = (uint32_t)(uintptr_t)hb_mods_icon;
+    ((widget_icon_fn)FW_MENU_ICON_DRAW)(layer, elem, FW_MENU_ICON_RES,
+                                        zero_offsets);
+    *slot = saved;
+}
+
+static int mods_menu_touch_event(void)
+{
+    volatile uint8_t *r = fw_fp_regs;
+    int x = r[FW_FP_TOUCH_X] << 8 | r[FW_FP_TOUCH_X + 1];
+    int y = r[FW_FP_TOUCH_Y] << 8 | r[FW_FP_TOUCH_Y + 1];
+    bool down = r[FW_FP_TOUCH_TAG] == 0 && x != 9999 && y != 9999 &&
+                (x | y);
+
+    if (g_mods_menu_touch) {
+        if (down) {
+            r[FW_FP_TOUCH_TAG] = 0xff;
+            return 1;
+        }
+        g_mods_menu_touch = false;
+        volatile uint8_t *state = (volatile uint8_t *)FW_MENU_STATE;
+        return fw_touch_page == FW_MENU_TOUCH_PAGE && state[1] == 2u ? 2 : 0;
+    }
+    if (!down || fw_touch_page != FW_MENU_TOUCH_PAGE)
+        return 0;
+    volatile uint8_t *state = (volatile uint8_t *)FW_MENU_STATE;
+    if (state[1] != 2u)
+        return 0;
+    if (x < MODS_TILE_X || x >= MODS_TILE_X + MODS_TILE_SIZE ||
+        y < MODS_TILE_Y || y >= MODS_TILE_Y + MODS_TILE_SIZE)
+        return 0;
+    g_mods_menu_touch = true;
+    r[FW_FP_TOUCH_TAG] = 0xff;
+    return 1;
+}
+
 /* Runs in the tick ISR (see hb/abi.h). The stock push first, so the firmware's own reader
  * sees exactly what it always did. */
 void hb_audio_hook(const int16_t *block)
@@ -319,7 +386,13 @@ void hb_audio_hook(const int16_t *block)
 void hb_input_hook(void)
 {
     if (!g_api.input_grab) {
+        uint8_t tag = fw_fp_regs[FW_FP_TOUCH_TAG];
+        int event = mods_menu_touch_event();
         fw_ui_input_poll_tick();
+        if (event == 1)
+            fw_fp_regs[FW_FP_TOUCH_TAG] = tag;
+        if (event == 2)
+            hb_menu_action();
         return;
     }
     if (g_api.input_grab == 2) {

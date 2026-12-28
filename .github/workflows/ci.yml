@@ -19,6 +19,7 @@ jobs:
         run: |
           python3 -m py_compile \
             sdk/loader/build.py \
+            sdk/loader/mods_icon.py \
             sdk/tools/build_app.py \
             sdk/tools/build_ft8.py \
             sdk/tools/gen_ft8_assets.py \

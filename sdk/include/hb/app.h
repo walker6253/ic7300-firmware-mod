@@ -2,7 +2,7 @@
  *
  * An app is a plain C program: write `int main(void)`, build it with sdk/tools/build_app.py,
  * drop the resulting NAME.BIN in C:\homebrew\ on the SD card, and start it from
- * MENU > SET > SD Card > Homebrew Apps. It may be up to 1 MB including bss and stack, and
+ * MODS (MENU page 2, QUICK, or MENU > SET > SD Card). It may be up to 1 MB including bss and stack, and
  * hb/heap.h gives it another 448 KB of dynamic memory.
  *
  * main() runs on the radio's UI thread, but on its own stack (a coroutine), so calls that

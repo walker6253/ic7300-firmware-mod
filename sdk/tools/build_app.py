@@ -6,7 +6,8 @@ Usage:
 
 Put the output on the SD card as \\homebrew\\NAME.BIN (any 1-8 char name + .BIN;
 the loader lists \\homebrew\\*.BIN) and start it from
-MENU > SET > SD Card > Homebrew Apps (needs the loader firmware from sdk/loader/).
+MENU page 2 > MODS, QUICK > MODS, or MENU > SET > SD Card > MODS
+(needs the loader firmware from sdk/loader/).
 Requires arm-none-eabi-gcc on PATH.
 """
 

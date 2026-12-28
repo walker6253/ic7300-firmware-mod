@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 r"""End-to-end emulator test for the loader's app picker, with sdk/examples/hello-gui,
 sdk/examples/about-box, sdk/examples/cube and sdk/examples/minesweeper as the apps. Boots the loader firmware in qemu-machine, taps through
-MENU > SET > SD Card > Homebrew Apps like a user would, and checks guest memory plus a
+MENU > SET > SD Card > MODS like a user would, and checks guest memory plus a
 screenshot at each step.
 
 Build the inputs first (see README.md "Build and test"), then:
@@ -318,10 +318,10 @@ def main() -> None:
         check(struct.unpack("<2I", emu.read(PICKER_REGISTRY, 8)) == PICKER_REGISTRY_STOCK,
               "borrowed screen is stock before the tap")
 
-        emu.touch(150, 55, 3.0)                 # Homebrew Apps
+        emu.touch(150, 55, 3.0)                 # MODS
         emu.shot("2-picker")
         check(emu.read(CURRENT_SCREEN, 1)[0] == 0x63, "picker screen is up")
-        check(emu.cstr(emu.word(PICKER_TITLE)) == b"HOMEBREW APPS", "titled HOMEBREW APPS")
+        check(emu.cstr(emu.word(PICKER_TITLE)) == b"MODS", "titled MODS")
         labels = picker_labels(emu)
         print(f"     rows: {labels}")
 
@@ -376,7 +376,7 @@ def main() -> None:
         check(emu.word(SAVED_CURSOR) == stock_cursor,
               "borrowed screen's saved cursor restored")
 
-        emu.touch(150, 55, 3.0)                 # Homebrew Apps again: picker reopens
+        emu.touch(150, 55, 3.0)                 # MODS again: picker reopens
         check(emu.read(CURRENT_SCREEN, 1)[0] == 0x63, "picker reopens")
         emu.press("EXIT", 1.5)
         emu.press("EXIT")

@@ -4,11 +4,11 @@
 > the upstream v1.42 tree and `qemu-machine/`; build with explicit paths as shown in the
 > project [README](../../README.md).
 
-`build.py` takes a stock **1.43** container and produces `scratch/hb_loader_143.dat`: the
-stock firmware plus `loader.c`, appended at `0x20600000` and wired in with two patches. Install
+`build.py` takes a stock **1.43** container and produces `build/7300_143_L.dat`: the
+stock firmware plus `loader.c`, appended at `0x20600000` and wired in with loader patches. Install
 it once with SET > SD Card > Firmware Update. From then on, an app is just a `.BIN` file in
-`\homebrew\` on the SD card, built from C with `sdk/tools/build_app.py`. MENU > SET > SD Card >
-**Homebrew Apps** opens a list of them; tap one to run it.
+`\homebrew\` on the SD card, built from C with `sdk/tools/build_app.py`. The **MODS** entry on
+MENU page 2, the QUICK menu, and SET > SD Card opens a list of them; tap one to run it.
 
 > **Hardware flashing is risky.** Before flashing, read the warning in the top-level
 > [README](../../README.md): prepare and verify a way to re-flash a radio that no longer boots first.
@@ -31,24 +31,31 @@ adds what a real app needs:
 
 ## Patches (`build.py`, each checked against the stock bytes first)
 
-1. **Idle tick**: `main_idle_loop`'s `bl civ_tx_pump` (`0x20052f64`) becomes `bl hb_idle_hook`.
+1. **Idle tick**: `main_idle_loop`'s `bl civ_tx_pump` (`0x20052f80`) becomes `bl hb_idle_hook`.
    The hook runs `civ_tx_pump` exactly as before, restores the borrowed picker screen once it
    has been left (below), then runs the resident app's `idle_hook`, if one is set.
-2. **Input grab**: `main_idle_loop`'s `bl ui_input_poll_tick` (`0x20052f24`) becomes
+2. **Input grab**: `main_idle_loop`'s `bl ui_input_poll_tick` (`0x20052f40`) becomes
    `bl hb_input_hook`. The hook runs the stock function unless the app has set
    `api->input_grab`.
 3. **Menu row**: the same two data patches as `homebrew-apps-menu`. The SD CARD registry goes
    8 → 9 items, and a new catalog record's action is `hb_menu_action`. The list, label and
    record live in the image's confirmed-unused padding gap. The 14 catalog slots right after
    the record (`0x882`–`0x88f`) are left zero for the picker's rows.
-4. **RX audio** (ABI v4): `ssif0_rx_pump_dx_rec`'s `bl ssif_rx0L_ring_push36` (`0x200606d8`)
+4. **RX audio** (ABI v4): `ssif0_rx_pump_dx_rec`'s `bl ssif_rx0L_ring_push36` (`0x200606f4`)
    becomes `bl hb_audio_hook`. It runs from the 250 µs tick ISR. The hook queues the
    36-sample 48 kHz block for the firmware's own reader as before, then passes it to the
    app's `api->audio_hook`, if set. The runtime wraps this as `hb/audio.h` (12 kHz, gap-filled).
+5. **MENU page 2 entry**: the first blank tile's background draw (`0x20083ab0`) is redirected
+   through `hb_mods_tile_draw`, which keeps the stock 9-patch background and draws a generated
+   90x90 `MODS` icon through the stock element layout. A touch on that tile's 90x90 rectangle
+   is intercepted in `hb_input_hook` and calls `hb_menu_action`.
+6. **QUICK menu entry**: unused record 0 of the stock Quick-menu table is filled with a copy
+   of stock immediate-action item 16, relabeled `MODS`, and the Quick container's map/count
+   are patched to include it. Activation calls `hb_menu_action` directly.
 
 ## The app picker
 
-Tapping Homebrew Apps (`hb_menu_action`):
+Tapping MODS (`hb_menu_action`):
 
 1. **Lists `C:\homebrew`** with the firmware's own directory RPCs: opendir, readdir by position
    cookie, closedir (ids 6/9/7; `sdk/api/filesystem.md`). It keeps regular files named

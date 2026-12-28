@@ -201,15 +201,16 @@ FT8 App 生效；App 内设置页的修改不会回写配置文件。
 
 ### 加载方式
 
-loader 在 IC-7300 v1.43 原厂固件中加入三个小型钩子：
+loader 在 IC-7300 v1.43 原厂固件中加入少量钩子和菜单数据补丁：
 
 1. `main_idle_loop`：执行 homebrew App 输入与调度回调。
 2. 原厂按键扫描：在 App 需要时接管下半屏触摸和指定按键。
 3. SSIF 音频接收中断：把 12 kHz 单声道音频送入 App 环形缓冲。
+4. `MENU` 第二页、`QUICK` 菜单和 `MENU > SET > SD Card` 各注册一个 **MODS** 入口。
 
-loader 还会在 `MENU > SET > SD Card` 注册 `Homebrew Apps` 页面，扫描
-`\homebrew\*.BIN` 并加载应用。应用本体与 loader 使用固定 ABI；只需在首次安装时刷写
-一次 loader，后续更新仅覆盖 SD 卡上的 `.BIN`。
+三个入口共用同一个插件列表，扫描 `\homebrew\*.BIN` 并加载应用。应用本体与 loader
+使用固定 ABI；本版菜单入口会改动 loader，因此需要重刷一次 `7300_143_L.dat`，
+之后更新插件仍只需覆盖 SD 卡上的 `.BIN`。
 
 ### 显示与输入
 
@@ -277,7 +278,7 @@ cd ic7300-cw-143
 mkdir -p firmware build
 cp /path/to/7300_143.dat firmware/7300_143.dat
 
-python3 sdk/loader/build.py firmware/7300_143.dat build/hb_loader_143.dat
+python3 sdk/loader/build.py firmware/7300_143.dat build/7300_143_L.dat
 python3 sdk/tools/build_app.py -o build/CW.BIN app/main.c app/resample/resample.c
 python3 sdk/tools/build_ft8.py -o build/FT8.BIN
 python3 sdk/tools/build_app.py -o build/BPM.BIN \
@@ -290,11 +291,12 @@ CI 会自动编译 `CW.BIN`、`FT8.BIN` 和 `BPM.BIN`；原厂固件和生成物
 ### 安装到电台
 
 1. 备份 SD 卡、电台设置和原版 `7300_143.dat`。
-2. 将 `build/hb_loader_143.dat` 改名为 `7300_143_L.dat`，放入 SD 卡 `IC-7300/`，通过
+2. 将 `build/7300_143_L.dat` 放入 SD 卡 `IC-7300/`，通过
    `MENU > SET > SD Card > Firmware Update` 刷写一次。
 3. 将 `build/CW.BIN`、`build/FT8.BIN`、`build/BPM.BIN` 和
    [`sdcard/homebrew/FT8.CFG`](sdcard/homebrew/FT8.CFG) 放入 SD 卡 `\homebrew\`。
-4. 以后更新应用只需替换对应 `.BIN`，不需要重刷 loader。
+4. 以后更新应用只需替换对应 `.BIN`，不需要重刷 loader。插件可通过 `MENU` 第二页、
+   `QUICK` 菜单或 `MENU > SET > SD Card` 中的 **MODS** 入口启动。
 
 完整步骤、安全注意事项和回退方法见 [INSTALL_真机.md](INSTALL_真机.md)。
 

@@ -18,7 +18,7 @@
 `7300_143.dat` 在本地生成以下文件：
 
 ```
-build/hb_loader_143.dat     ← 本地构建的 1.43 loader（刷一次，改名为 7300_143_L.dat）
+build/7300_143_L.dat        ← 本地构建的 1.43 loader（刷一次）
 build/CW.BIN                ← 本地构建的 CW 解码应用
 build/FT8.BIN               ← 本地构建的 FT8/FT4 解码与发射应用
 build/BPM.BIN               ← 本地构建的 BPM/WWV 授时应用
@@ -42,7 +42,7 @@ SD 卡插到电脑上，在卡根目录建立两个文件夹，放成下面这�
 ```
 SD 卡根目录/
 ├─ IC-7300/
-│   └─ 7300_143_L.dat        ← 由 build/hb_loader_143.dat 改名
+│   └─ 7300_143_L.dat        ← 本地构建
 └─ homebrew/
     ├─ CW.BIN                ← 本地构建
     ├─ FT8.BIN               ← 本地构建
@@ -59,8 +59,9 @@ SD 卡根目录/
 
 ## 第 2 步：刷 loader（这次要重刷一次）
 
-> ⚠️ **这次更新改了 loader**（新增“只接管下半屏”的输入方式），所以两个文件都要更新，
-> **`7300_143_L.dat` 也必须重新刷一次**。刷过这一次之后，以后只更新 `CW.BIN` 就不用再刷 loader。
+> ⚠️ **这一版 loader 新增了 MODS 的三个菜单入口**，因此必须重新刷一次
+> `7300_143_L.dat`。刷过这一次之后，以后只更新 `CW.BIN`、`FT8.BIN`、`BPM.BIN`
+> 就不用再刷 loader。
 
 1. 电台**关机**，插 SD 卡，开机。
 2. MENU → SET → **SD Card** → **Firmware Update**。
@@ -69,11 +70,13 @@ SD 卡根目录/
 5. 文件列表里 touch **7300_143_L**。
 6. 看完最后的注意事项 → **按住 YES 约 1 秒**开始刷写。
 7. 等它自己重启回到频率界面（屏幕会先显示 “Firmware updating has completed.”）。
-8. MENU → SET → SD Card，翻页找到 **Homebrew Apps**。找到 = loader 刷好了。
+8. 新 loader 会在三处提供 **MODS** 入口：`MENU` 第二页第一个磁贴、实体 `QUICK`
+   菜单，以及 `MENU → SET → SD Card`。找到任意一个即可确认 loader 刷好了。
 
 ## 第 3 步：运行 CW 解码
 
-1. MENU → SET → **SD Card** → **Homebrew Apps** → 点 **CW**。
+1. 从 **MENU 第二页 → MODS**、**QUICK → MODS** 或
+   **MENU → SET → SD Card → MODS** 进入，点 **CW**。
 2. 进入后：上半屏是电台主界面（频率、S 表），下半屏是 CW DECODE 面板。
 3. 把电台切到 **CW / CW-R** 模式，调谐到一个 CW 信号，下半屏就会出绿色文字。
 4. 底部软键（和 IC-705 的 CW DECODE 页一样）：
@@ -89,12 +92,12 @@ SD 卡根目录/
 ## 以后更新 CW.BIN
 
 不用再刷固件。把新的 `CW.BIN` 拷进 SD 卡 `\homebrew\` 覆盖掉原来的就行，
-开机后在 Homebrew Apps 里点 CW 即是新版本。（从本版开始 loader 已支持“只接管下半屏”，
+开机后在 MODS 里点 CW 即是新版本。（从本版开始 loader 已支持“只接管下半屏”，
 以后单独换 CW.BIN 即可。）
 
 ## BPM / WWV 授时（BPM.BIN）
 
-1. 把 `BPM.BIN` 放进 SD 卡 `\homebrew\`，在 **Homebrew Apps → BPM** 打开。
+1. 把 `BPM.BIN` 放进 SD 卡 `\homebrew\`，在 **MODS → BPM** 打开。
 2. 默认是中文界面、`+8:00` 时区和 **中国 BPM 5 MHz**；进入后会自动把当前 VFO
    切到 5 MHz 并设为 AM。主界面中间显示“本地时间”和“接收时间”两行，均按设置
    时区换算，不带 `UTC` 后缀。
@@ -118,9 +121,9 @@ SD 卡根目录/
 ## FT8 / FT4 解码与发射（FT8.BIN）
 
 `FT8.BIN` 与 `CW.BIN` 完全独立，放进 `\homebrew\` 后出现在同一个
-Homebrew Apps 列表里。
+MODS 列表里。
 
-1. 进入 **Homebrew Apps → FT8**。
+1. 进入 **MODS → FT8**。
 2. 上半屏仍是电台原厂频率界面；下半屏是 705 式 FT8/FT4 收听页。
 3. 在右下角 **MENU / 菜单** 第二页点 **FT MODE** 可在 FT8 与 FT4 之间切换；
    设置菜单共 10 项、每页 6 项，每行 30 px 大行距。旋转 **MULTI** 可逐行移动高亮，
@@ -306,7 +309,7 @@ CQ_AFTER_FAIL=NO
 2. MENU → SET → SD Card → Firmware Update → 选那个 `.dat` → 按住 YES 1 秒。
 3. 播完重启就回原厂了。
 
-注意：回到原厂后 `homebrew\CW.BIN` 还在卡上，但菜单里没有 Homebrew Apps 入口了
+注意：回到原厂后 `homebrew\CW.BIN` 还在卡上，但菜单里没有 MODS 入口了
 （那个入口是 loader 提供的）。
 
 ## 如果刷完开不了机
