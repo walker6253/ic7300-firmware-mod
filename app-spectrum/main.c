@@ -37,7 +37,17 @@
 
 #define WF_W                  456
 #define WF_H                  140
-#define ROWS                  24
+#define D3_TRACES             32
+#define D3_STEP               4
+#define D3_BASE               24
+#define D3_SCALE              440
+#define D3_QUIET              (D3_BASE + 4)
+#define D3_RIBBON             3
+#define D3_X0                 12
+#define D3_Y0                 92
+#define D3_W                  WF_W
+#define D3_H                  120
+#define D3_TINT               180
 #define SCAN_STEP_MS          32u
 #define DRAW_STEP_MS          60u
 
@@ -49,8 +59,9 @@
 #define COL_CYAN              HB_RGB(34, 211, 238)
 #define COL_AMBER             HB_RGB(245, 180, 60)
 #define COL_RED               HB_RGB(205, 72, 72)
-#define COL_GRID              HB_RGB(17, 31, 41)
-#define COL_GRID_EDGE         HB_RGB(29, 51, 63)
+#define COL_GRID              HB_RGB(32, 48, 64)
+#define COL_WALL              HB_RGB(20, 31, 45)
+#define COL_GRID_EDGE         HB_RGB(45, 66, 84)
 #define COL_BTN               HB_RGB(7, 10, 13)
 #define COL_BTN_EDGE          HB_RGB(63, 70, 77)
 #define COL_PANEL             HB_RGB(8, 12, 16)
@@ -88,11 +99,18 @@ static const char *const g_smeter_labels[17] = {
     "S9+10", "S9+20", "S9+30", "S9+40", "S9+50", "S9+60", "S9+60"
 };
 
-static hb_color g_ramp[161];
-static hb_color g_ramp_dark[4][161];
+static hb_color g_ramp[256];
+static hb_color g_pal_fill[8][256];
+static hb_color g_pal_ridge[8][256];
+static hb_color g_pal_noise[8];
 
 static uint8_t g_wf[WF_H][WF_W];
+static uint8_t g_wf_lv[WF_H][WF_W];
+static uint8_t g_wf_floor[WF_H];
 static unsigned g_wf_head;
+static int16_t g_d3_peak[W];
+static bool g_d3_peak_valid;
+static uint32_t g_d3_peak_ms;
 static uint8_t g_overlay;
 static bool g_use_3d = true;
 static bool g_hold;
@@ -475,30 +493,72 @@ static int civ_scope_span(uint32_t half_hz)
 
 /* ---- spectrum pipeline -------------------------------------------------------------- */
 
+/* The 3D scene follows the perspective-trace approach used by OpenX6X00's
+ * waterfall: shaped rows, a sparse noise mesh, depth-scaled traces and a
+ * per-column horizon so traces in front cover those behind them. The code
+ * below is an independent RGB565 implementation for the IC-7300 SDK. */
+
+static inline hb_color dim565(hb_color c, unsigned a)
+{
+    if (a >= 256u)
+        return c;
+    unsigned r = (c >> 11) & 31u;
+    unsigned g = (c >> 5) & 63u;
+    unsigned b = c & 31u;
+    r = (r * a) >> 8;
+    g = (g * a) >> 8;
+    b = (b * a) >> 8;
+    return (hb_color)((r << 11) | (g << 5) | b);
+}
+
+static inline hb_color light565(hb_color c)
+{
+    unsigned r5 = (c >> 11) & 31u;
+    unsigned g6 = (c >> 5) & 63u;
+    unsigned b5 = c & 31u;
+    unsigned r = (r5 << 3) | (r5 >> 2);
+    unsigned g = (g6 << 2) | (g6 >> 4);
+    unsigned b = (b5 << 3) | (b5 >> 2);
+    r += (255u - r) / 3u;
+    g += (255u - g) / 3u;
+    b += (255u - b) / 3u;
+    return HB_RGB(r, g, b);
+}
+
 static void build_palette(void)
 {
-    static const uint16_t pos[] = { 0, 28, 56, 84, 108, 130, 146, 160 };
-    static const uint8_t rr[] = { 4, 10, 8, 12, 40, 150, 250, 255 };
-    static const uint8_t gg[] = { 16, 48, 104, 168, 220, 240, 220, 190 };
-    static const uint8_t bb[] = { 32, 76, 128, 150, 165, 110, 80, 60 };
-    static const uint16_t shade[] = { 250, 220, 190, 160 };
+    static const uint8_t stops[8][3] = {
+        { 0, 16, 72 },   { 0, 48, 192 }, { 0, 144, 255 }, { 0, 224, 192 },
+        { 64, 240, 64 }, { 216, 240, 0 }, { 255, 160, 0 }, { 255, 48, 0 }
+    };
 
-    for (int i = 0; i <= 160; ++i) {
-        int k = 0;
-        while (k < 7 && i > pos[k + 1]) ++k;
-        int span = pos[k + 1] - pos[k];
-        int t = span ? ((i - pos[k]) * 256) / span : 0;
-        int r = rr[k] + ((rr[k + 1] - rr[k]) * t) / 256;
-        int g = gg[k] + ((gg[k + 1] - gg[k]) * t) / 256;
-        int b = bb[k] + ((bb[k + 1] - bb[k]) * t) / 256;
-        g_ramp[i] = HB_RGB(r, g, b);
-        for (int s = 0; s < 4; ++s) {
-            int q = shade[s];
-            int dr = 1 + (r * q) / 256;
-            int dg = 5 + (g * q) / 256;
-            int db = 12 + (b * q) / 256;
-            g_ramp_dark[s][i] = HB_RGB(dr, dg, db);
+    for (int i = 0; i < 256; ++i) {
+        int pos = i * 7;
+        int seg = pos / 255;
+        int t = pos % 255;
+        if (seg >= 7) {
+            seg = 6;
+            t = 255;
         }
+        int r = stops[seg][0] +
+                ((int)stops[seg + 1][0] - stops[seg][0]) * t / 255;
+        int g = stops[seg][1] +
+                ((int)stops[seg + 1][1] - stops[seg][1]) * t / 255;
+        int b = stops[seg][2] +
+                ((int)stops[seg + 1][2] - stops[seg][2]) * t / 255;
+        g_ramp[i] = HB_RGB(r, g, b);
+    }
+
+    for (int d = 0; d < 8; ++d) {
+        int tq = d * 256 / 7;
+        int fog = 256 - (tq * 150) / 256;
+        int fill_bright = (fog * 3) / 4;
+        for (int i = 0; i < 256; ++i) {
+            g_pal_ridge[d][i] = dim565(light565(g_ramp[i]), (unsigned)fog);
+            g_pal_fill[d][i] = blend565(
+                COL_PANEL, dim565(g_ramp[i], (unsigned)fill_bright), D3_TINT);
+        }
+        g_pal_noise[d] = dim565(g_ramp[D3_QUIET / 2], (unsigned)fill_bright);
     }
 }
 
@@ -510,6 +570,54 @@ static unsigned wf_row_age(unsigned age)
     while (idx < 0)
         idx += WF_H;
     return (unsigned)idx;
+}
+
+static inline int shape_height(int v, int floor, int base, int scale)
+{
+    if (v <= floor)
+        return floor > 0 ? v * base / floor : base;
+    int h = base + (((v - floor) * scale) >> 8);
+    return h > 255 ? 255 : h;
+}
+
+/* Seven-tap smoothing keeps the noise floor calm while a narrow CW carrier is
+ * restored from its raw sample, so one-pixel signals stay tall. */
+static void shape_row(unsigned row)
+{
+    static const uint8_t k[7] = { 1, 6, 15, 20, 15, 6, 1 };
+    uint16_t hist[256] = { 0 };
+    const uint8_t *raw = g_wf[row];
+
+    for (int i = 0; i < WF_W; ++i)
+        hist[raw[i]]++;
+
+    int floor = 0;
+    unsigned n = 0;
+    while (floor < 255) {
+        n += hist[floor];
+        if (n >= WF_W * 3u / 4u)
+            break;
+        floor++;
+    }
+    g_wf_floor[row] = (uint8_t)floor;
+
+    uint8_t *out = g_wf_lv[row];
+    for (int i = 0; i < WF_W; ++i) {
+        int sum = 0;
+        for (int j = -3; j <= 3; ++j) {
+            int p = i + j;
+            if (p < 0) p = 0;
+            if (p >= WF_W) p = WF_W - 1;
+            sum += k[j + 3] * raw[p];
+        }
+        int h = shape_height((sum + 32) >> 6, floor, D3_BASE, D3_SCALE);
+        if (raw[i] > floor + 10) {
+            int p = shape_height(raw[i], floor, D3_BASE, D3_SCALE);
+            if (p > h)
+                h = p;
+        }
+        out[i] = (uint8_t)h;
+    }
 }
 
 static void read_scope(void)
@@ -531,6 +639,7 @@ static void read_scope(void)
         if (v > 160u) v = 160u;
         dst[x] = (uint8_t)v;
     }
+    shape_row(g_wf_head);
     g_wf_head++;
     if (g_wf_head >= WF_H)
         g_wf_head = 0;
@@ -545,160 +654,380 @@ static int wf_peak(void)
     return peak;
 }
 
-static int depth_geometry(int row, int *half_w, int *floor_y, int *height)
+typedef struct {
+    int hv_q8;
+    int amp_q8;
+    int rise_q8;
+    int shrink_q8;
+    int cx;
+} d3_scene;
+
+static inline int tilt_level(void)
 {
-    int tilt = g_tilt_deg[g_tilt_idx];
-    int x_depth = tilt == 30 ? 72 : (tilt == 38 ? 96 : 124);
-    int y_depth = tilt == 30 ? 68 : (tilt == 38 ? 86 : 100);
-    int d = (row * 256) / (ROWS - 1);
-    *half_w = 226 - ((x_depth * d) >> 8);
-    *floor_y = 212 - ((y_depth * d) >> 8);
-    *height = 60 - ((18 * d) >> 8);
-    return d;
+    return g_tilt_idx == 0 ? 3 : (g_tilt_idx == 1 ? 6 : 9);
 }
 
-static void draw_grid(hb_canvas *c, int cx)
+static void scene_init(d3_scene *sc)
 {
-    int half_f, floor_f, h;
-    int tilt = g_tilt_deg[g_tilt_idx];
-    int x_depth = tilt == 30 ? 72 : (tilt == 38 ? 96 : 124);
-    int y_depth = tilt == 30 ? 68 : (tilt == 38 ? 86 : 100);
-    depth_geometry(0, &half_f, &floor_f, &h);
-    int half_b = half_f - x_depth;
-    int floor_b = floor_f - y_depth;
-    int wall_top = floor_b - 36;
-
-    for (int k = 0; k <= 5; ++k) {
-        int d = (k * 256) / 5;
-        int y = floor_f - ((y_depth * d) >> 8);
-        int hw = half_f - ((x_depth * d) >> 8);
-        hb_line(c, cx - hw, y, cx + hw, y, COL_GRID);
-    }
-    for (int k = 0; k <= 8; ++k) {
-        int off = -half_f + (2 * half_f * k) / 8;
-        int back = (off * half_b) / half_f;
-        hb_line(c, cx + off, floor_f, cx + back, floor_b, COL_GRID);
-    }
-    for (int k = 0; k <= 8; ++k) {
-        int x = cx - half_b + (2 * half_b * k) / 8;
-        hb_line(c, x, floor_b, x, wall_top, COL_GRID);
-    }
-    for (int k = 0; k <= 3; ++k) {
-        int y = wall_top + (k * 36) / 3;
-        hb_line(c, cx - half_b, y, cx + half_b, y, COL_GRID);
-    }
-    hb_line(c, cx - half_f, floor_f, cx - half_b, floor_b, COL_GRID_EDGE);
-    hb_line(c, cx + half_f, floor_f, cx + half_b, floor_b, COL_GRID_EDGE);
-    hb_line(c, cx - half_b, floor_b, cx - half_b, wall_top, COL_GRID_EDGE);
-    hb_line(c, cx + half_b, floor_b, cx + half_b, wall_top, COL_GRID_EDGE);
+    int t = tilt_level();
+    sc->hv_q8 = D3_H << 8;
+    sc->amp_q8 = sc->hv_q8 * (75 - 4 * t) / 100;
+    sc->rise_q8 = sc->hv_q8 - sc->amp_q8 - (4 << 8);
+    sc->shrink_q8 = (90 - 5 * t) * 256 / 100;
+    sc->cx = D3_W / 2;
 }
 
-static void draw_surface_3d(hb_canvas *c, int cx)
+static inline int d3_s_at(const d3_scene *sc, int tq)
 {
-    for (int r = ROWS - 1; r >= 0; --r) {
-        int half, floor_y, height;
-        depth_geometry(r, &half, &floor_y, &height);
-        int nhalf = 0, nfloor = 0, nheight = 0;
-        if (r < ROWS - 1)
-            depth_geometry(r + 1, &nhalf, &nfloor, &nheight);
-        int shade = ((ROWS - 1 - r) * 4) / ROWS;
-        if (shade > 3) shade = 3;
-        unsigned age = (unsigned)((ROWS - 1 - r) * (WF_H - 1)) / (ROWS - 1);
-        const uint8_t *src = g_wf[wf_row_age(age)];
-        const uint8_t *src_next = 0;
-        if (r < ROWS - 1) {
-            unsigned age2 = (unsigned)((ROWS - 2 - r) * (WF_H - 1)) / (ROWS - 1);
-            src_next = g_wf[wf_row_age(age2)];
-        }
-        int left = cx - half;
-        int span = 2 * half;
-        int nleft = cx - nhalf;
-        int nspan = 2 * nhalf;
+    return 256 - (((256 - sc->shrink_q8) * tq) >> 8);
+}
 
-        for (int x = left; x <= cx + half; ++x) {
-            int pos = ((x - left) * (WF_W - 1) * 256) / span;
-            int bi = pos >> 8;
-            int frac = pos & 255;
-            if (bi >= WF_W - 1) {
-                bi = WF_W - 2;
-                frac = 255;
-            }
-            unsigned a0 = src[bi];
-            unsigned a1 = src[bi + 1];
-            unsigned amp = (a0 * (unsigned)(256 - frac) +
-                            a1 * (unsigned)frac) >> 8;
-            unsigned al = src[bi > 2 ? bi - 2 : 0];
-            unsigned ar = src[bi + 3 < WF_W ? bi + 3 : WF_W - 1];
-            amp = (al + amp * 2u + ar) >> 2;
-            if (amp > 160u) amp = 160u;
-            int yfix = floor_y * 16 -
-                       (int)((amp * (unsigned)height * 16u) / 160u);
-            int ytop = yfix >> 4;
-            int yfrac = yfix & 15;
+static inline int d3_foot_at(const d3_scene *sc, int tq)
+{
+    return (sc->hv_q8 - (2 << 8)) - ((sc->rise_q8 * tq) >> 8);
+}
 
-            int ybot;
-            if (r == ROWS - 1) {
-                ybot = floor_y + 1;
-            } else if (x < cx - nhalf || x > cx + nhalf) {
-                ybot = nfloor;
-            } else {
-                int pos2 = ((x - nleft) * (WF_W - 1) * 256) / nspan;
-                int bj = pos2 >> 8;
-                int frac2 = pos2 & 255;
-                if (bj >= WF_W - 1) {
-                    bj = WF_W - 2;
-                    frac2 = 255;
-                }
-                unsigned b0 = src_next[bj];
-                unsigned b1 = src_next[bj + 1];
-                unsigned amp2 = (b0 * (unsigned)(256 - frac2) +
-                                 b1 * (unsigned)frac2) >> 8;
-                unsigned bl = src_next[bj > 2 ? bj - 2 : 0];
-                unsigned br = src_next[bj + 3 < WF_W ? bj + 3 : WF_W - 1];
-                amp2 = (bl + amp2 * 2u + br) >> 2;
-                if (amp2 > 160u) amp2 = 160u;
-                ybot = nfloor - (int)((amp2 * (unsigned)nheight) / 160u);
-            }
-            int lo = ytop < ybot ? ytop : ybot;
-            int hi = ytop > ybot ? ytop : ybot;
-            if (lo < 0) lo = 0;
-            if (hi > 211) hi = 211;
+static inline int d3_project_x(const d3_scene *sc, int x, int s_q8)
+{
+    return ((sc->cx << 8) + (x - sc->cx) * s_q8) >> 8;
+}
 
-            hb_color fill = g_ramp_dark[shade][amp];
-            hb_color fill_lo = g_ramp_dark[shade < 3 ? shade + 1 : 3][amp];
-            int mid = (lo + hi) / 2;
-            for (int y = lo; y < mid; ++y) {
-                if ((unsigned)y < (unsigned)c->h)
-                    c->pixels[y * c->stride + x] = fill;
-            }
-            for (int y = mid; y <= hi; ++y) {
-                if ((unsigned)y < (unsigned)c->h)
-                    c->pixels[y * c->stride + x] = fill_lo;
-            }
-            if ((unsigned)ytop < (unsigned)c->h) {
-                unsigned a1 = (unsigned)(16 - yfrac) * 16u;
-                if (a1 > 255u) a1 = 255u;
-                hb_color *p = &c->pixels[ytop * c->stride + x];
-                *p = blend565(*p, g_ramp[amp], a1);
-                if (yfrac && ytop + 1 < H) {
-                    p = &c->pixels[(ytop + 1) * c->stride + x];
-                    *p = blend565(*p, g_ramp[amp], (unsigned)yfrac * 16u);
-                }
-            }
-        }
+static inline void d3_pixel(hb_canvas *c, int x, int y,
+                            hb_color color, unsigned alpha)
+{
+    int gx = D3_X0 + x;
+    int gy = D3_Y0 + y;
+    if ((unsigned)x >= (unsigned)D3_W ||
+        (unsigned)y >= (unsigned)D3_H ||
+        (unsigned)gx >= (unsigned)c->w ||
+        (unsigned)gy >= (unsigned)c->h ||
+        !alpha)
+        return;
+    hb_color *p = c->pixels + gy * c->stride + gx;
+    *p = alpha >= 255u ? color : blend565(*p, color, alpha);
+}
+
+static void d3_line_fade(hb_canvas *c, int x0, int y0, int x1, int y1,
+                         hb_color color, int op0, int op1)
+{
+    int dx = x1 - x0, dy = y1 - y0;
+    int adx = dx < 0 ? -dx : dx;
+    int ady = dy < 0 ? -dy : dy;
+    int steps = adx > ady ? adx : ady;
+    if (steps <= 0) {
+        d3_pixel(c, x0, y0, color, (unsigned)(op0 > op1 ? op0 : op1));
+        return;
     }
+
+    int xstep = (dx << 16) / steps;
+    int ystep = (dy << 16) / steps;
+    int ostep = ((op1 - op0) << 16) / steps;
+    int xq = x0 << 16, yq = y0 << 16, oq = op0 << 16;
+    for (int i = 0; i <= steps; ++i, xq += xstep, yq += ystep, oq += ostep) {
+        int ix = xq >> 16, iy = yq >> 16;
+        unsigned fx = (unsigned)((xq >> 8) & 255);
+        unsigned fy = (unsigned)((yq >> 8) & 255);
+        unsigned op = (unsigned)(oq >> 16);
+        if (op > 255u) op = 255u;
+        unsigned a00 = op * (256u - fx) * (256u - fy) >> 16;
+        unsigned a01 = op * fx * (256u - fy) >> 16;
+        unsigned a10 = op * (256u - fx) * fy >> 16;
+        unsigned a11 = op * fx * fy >> 16;
+        d3_pixel(c, ix, iy, color, a00);
+        d3_pixel(c, ix + 1, iy, color, a01);
+        d3_pixel(c, ix, iy + 1, color, a10);
+        d3_pixel(c, ix + 1, iy + 1, color, a11);
+    }
+}
+
+static void d3_join(hb_canvas *c, int x, int ya_q8, int yb_q8,
+                    int thickness, hb_color color, unsigned op)
+{
+    int lo = ya_q8 < yb_q8 ? ya_q8 : yb_q8;
+    int hi = (ya_q8 > yb_q8 ? ya_q8 : yb_q8) + (thickness << 8);
+    int y0 = lo >> 8;
+    int y1 = (hi + 255) >> 8;
+    if (y0 < 0) y0 = 0;
+    if (y1 > D3_H) y1 = D3_H;
+    for (int y = y0; y < y1; ++y) {
+        int p0 = y << 8, p1 = (y + 1) << 8;
+        int a = (p1 < hi ? p1 : hi) - (p0 > lo ? p0 : lo);
+        if (a <= 0)
+            continue;
+        unsigned alpha = op * (unsigned)(a > 256 ? 256 : a) >> 8;
+        d3_pixel(c, x, y, color, alpha);
+    }
+}
+
+static void draw_grid(hb_canvas *c, const d3_scene *sc)
+{
+    int foot_f = d3_foot_at(sc, 0);
+    int s_back = sc->shrink_q8;
+    int foot_b = d3_foot_at(sc, 256);
+    int left_b = d3_project_x(sc, 0, s_back);
+    int right_b = d3_project_x(sc, D3_W - 1, s_back);
+    int amp_back = (sc->amp_q8 * s_back) >> 8;
+    int top_b = foot_b - amp_back;
+
+    for (int k = 0; k <= 4; ++k) {
+        int tq = k * 64;
+        int s = d3_s_at(sc, tq);
+        int foot = d3_foot_at(sc, tq) >> 8;
+        int left = d3_project_x(sc, 0, s);
+        int right = d3_project_x(sc, D3_W - 1, s);
+        int fade = 256 - (204 * tq >> 8);
+        int op = ((k == 0 ? 220 : 130) * fade) >> 8;
+        d3_line_fade(c, left, foot, right, foot,
+                     k == 0 ? COL_GRID_EDGE : COL_GRID, op, op);
+    }
+
+    int foot_f_px = foot_f >> 8;
+    int foot_b_px = foot_b >> 8;
+    d3_line_fade(c, 0, foot_f_px, left_b, foot_b_px, COL_GRID, 190, 38);
+    d3_line_fade(c, D3_W - 1, foot_f_px, right_b, foot_b_px,
+                 COL_GRID, 190, 38);
+    for (int k = 1; k <= 3; ++k) {
+        int x = D3_W * k / 4;
+        int xb = d3_project_x(sc, x, s_back);
+        d3_line_fade(c, x, foot_f_px, xb, foot_b_px, COL_GRID, 145, 24);
+    }
+
+    for (int k = 1; k <= 4; ++k) {
+        int yb = foot_b - amp_back * k / 4;
+        int yf = foot_f - sc->amp_q8 * k / 4;
+        d3_line_fade(c, left_b, yb >> 8, right_b, yb >> 8,
+                     COL_WALL, 110, 110);
+        d3_line_fade(c, 0, yf >> 8, left_b, yb >> 8, COL_WALL, 75, 20);
+        d3_line_fade(c, D3_W - 1, yf >> 8, right_b, yb >> 8,
+                     COL_WALL, 75, 20);
+    }
+    d3_line_fade(c, left_b, foot_b >> 8, left_b, top_b >> 8,
+                 COL_GRID_EDGE, 130, 38);
+    d3_line_fade(c, right_b, foot_b >> 8, right_b, top_b >> 8,
+                 COL_GRID_EDGE, 130, 38);
+}
+
+static void d3_trace(hb_canvas *c, const d3_scene *sc, const uint8_t *lv,
+                     int tq, int depth, int mesh, int16_t *horizon,
+                     int16_t *front_q8)
+{
+    int s = d3_s_at(sc, tq);
+    int foot_q8 = d3_foot_at(sc, tq);
+    int amp_s_q8 = (sc->amp_q8 * s) >> 8;
+    int foot_px = foot_q8 >> 8;
+    int x0 = d3_project_x(sc, 0, s);
+    int x1 = d3_project_x(sc, D3_W - 1, s);
+    if (x0 < 0) x0 = 0;
+    if (x1 >= D3_W) x1 = D3_W - 1;
+
+    hb_color fill_lut[D3_H + 1];
+    for (int k = 0; k <= D3_H; ++k) {
+        int lq8 = amp_s_q8 > 0 ? (k * 255 * 256 + amp_s_q8 / 2) / amp_s_q8 : 0;
+        int l = lq8 >> 8;
+        if (l > 255) l = 255;
+        fill_lut[k] = g_pal_fill[depth][l];
+    }
+
+    int step_q8 = (256 * 256) / s;
+    int u_q8 = (sc->cx << 8) + ((x0 - sc->cx) * 65536) / s;
+    int prev = -1;
+    int quiet = mesh ? D3_QUIET : 0;
+
+    for (int x = x0; x <= x1; ++x, u_q8 += step_q8) {
+        int i0 = u_q8 >> 8;
+        int i1 = (u_q8 + step_q8) >> 8;
+        if (i0 < 0) i0 = 0;
+        if (i0 >= D3_W) i0 = D3_W - 1;
+        if (i1 < i0) i1 = i0;
+        if (i1 >= D3_W) i1 = D3_W - 1;
+
+        int v;
+        if (i1 > i0 + 1) {
+            v = lv[i0];
+            for (int i = i0 + 1; i < i1; ++i)
+                if (lv[i] > v) v = lv[i];
+        } else if (i1 > i0) {
+            int frac = u_q8 & 255;
+            v = lv[i0] + ((((int)lv[i1] - lv[i0]) * frac + 128) >> 8);
+            if (v < 0) v = 0;
+            if (v > 255) v = 255;
+        } else {
+            v = lv[i0];
+        }
+
+        int top_q8 = foot_q8 - ((v * amp_s_q8) >> 8);
+        if (front_q8)
+            front_q8[x] = (int16_t)(top_q8 < 0 ? 0 : top_q8);
+        if (v == 0) {
+            prev = -1;
+            continue;
+        }
+
+        if (quiet && v <= quiet) {
+            int top = top_q8 >> 8;
+            if (top >= horizon[x]) {
+                prev = -1;
+                continue;
+            }
+            if (top < 0) top = 0;
+            int bottom = foot_px + 1;
+            if (bottom > horizon[x]) bottom = horizon[x];
+            if (bottom > top + D3_RIBBON) bottom = top + D3_RIBBON;
+            d3_pixel(c, x, top, g_pal_ridge[depth][v], 255);
+            for (int y = top + 1; y < bottom; ++y)
+                d3_pixel(c, x, y, g_pal_noise[depth], 255);
+            horizon[x] = (int16_t)top;
+            prev = top + 1;
+            continue;
+        }
+        if (!mesh && v <= D3_QUIET) {
+            prev = -1;
+            continue;
+        }
+
+        int top = top_q8 >> 8;
+        if (top >= horizon[x]) {
+            prev = -1;
+            continue;
+        }
+        unsigned top_cov = top_q8 < 0 ? 255u : (unsigned)(256 - (top_q8 & 255));
+        if (top < 0) {
+            top = 0;
+            top_cov = 255u;
+        }
+        int bottom = foot_px + 1;
+        if (bottom > horizon[x]) bottom = horizon[x];
+        if (bottom <= top) {
+            prev = -1;
+            continue;
+        }
+
+        int r0 = prev >= 0 ? (top + 1 < prev ? top + 1 : prev) : top + 1;
+        int r1 = prev >= 0 ? (top + 1 > (prev < bottom - 1 ? prev : bottom - 1)
+                             ? top + 1
+                             : (prev < bottom - 1 ? prev : bottom - 1))
+                           : top + 1;
+        hb_color ridge = g_pal_ridge[depth][v];
+
+        d3_pixel(c, x, top, ridge, top_cov);
+        for (int y = r0; y < top; ++y)
+            d3_pixel(c, x, y, ridge, 255);
+        int y = top + 1;
+        int ridge_end = r1 + 1;
+        if (ridge_end > bottom) ridge_end = bottom;
+        for (; y < ridge_end; ++y)
+            d3_pixel(c, x, y, ridge, 255);
+
+        for (; y < bottom; ++y) {
+            int k = foot_px - y;
+            if (k < 0) k = 0;
+            if (k > D3_H) k = D3_H;
+            d3_pixel(c, x, y, fill_lut[k], 255);
+        }
+        horizon[x] = (int16_t)(r0 < top ? r0 : top);
+        prev = top + 1;
+    }
+}
+
+static void draw_peaks(hb_canvas *c, const d3_scene *sc, int16_t *front_q8)
+{
+    int floor_q8 = (sc->hv_q8 - (2 << 8));
+    uint32_t now = hb_millis();
+    if (!g_d3_peak_valid) {
+        for (int x = 0; x < D3_W; ++x)
+            g_d3_peak[x] = front_q8[x] >= 0 ? front_q8[x] : (int16_t)floor_q8;
+        g_d3_peak_ms = now;
+        g_d3_peak_valid = true;
+        return;
+    }
+
+    uint32_t dt = now - g_d3_peak_ms;
+    if (dt > 250u) dt = 250u;
+    g_d3_peak_ms = now;
+    int fall = (int)((dt * 90u * (unsigned)sc->amp_q8 + 127500u) / 255000u);
+    hb_color peak_col = light565(HB_RGB(255, 72, 36));
+
+    int last_x = -1, last_peak = 0, last_height = 0;
+    for (int x = 0; x < D3_W; ++x) {
+        if (front_q8[x] < 0) {
+            last_x = -1;
+            continue;
+        }
+        int p = g_d3_peak[x] + fall;
+        if (p > front_q8[x]) p = front_q8[x];
+        if (p > floor_q8) p = floor_q8;
+        g_d3_peak[x] = (int16_t)p;
+        int height = front_q8[x] - p;
+        if (last_x >= 0 && (height > 255 || last_height > 255)) {
+            d3_join(c, x, last_peak, p, 1, peak_col, 140);
+        }
+        last_x = x;
+        last_peak = p;
+        last_height = height;
+    }
+}
+
+static void draw_newest(hb_canvas *c, int16_t *front_q8)
+{
+    const hb_color accent = HB_RGB(255, 72, 36);
+    for (int x = 0; x < D3_W; ++x) {
+        if (front_q8[x] < 0)
+            continue;
+        int prev = x > 0 && front_q8[x - 1] >= 0 ? front_q8[x - 1] : front_q8[x];
+        int top = prev < front_q8[x] ? prev : front_q8[x];
+        int bot = prev > front_q8[x] ? prev : front_q8[x];
+        int y0 = (top >> 8) - 2;
+        int y1 = (bot >> 8) + 4;
+        if (y0 < 0) y0 = 0;
+        if (y1 >= D3_H) y1 = D3_H - 1;
+        for (int y = y0; y <= y1; ++y)
+            d3_pixel(c, x, y, accent, 102);
+    }
+    for (int x = 0; x < D3_W; ++x) {
+        if (front_q8[x] < 0)
+            continue;
+        int prev = x > 0 && front_q8[x - 1] >= 0 ? front_q8[x - 1] : front_q8[x];
+        d3_join(c, x, prev, front_q8[x], 2, accent, 255);
+    }
+}
+
+static void draw_surface_3d(hb_canvas *c)
+{
+    d3_scene sc;
+    scene_init(&sc);
+    draw_grid(c, &sc);
+
+    int16_t horizon[D3_W];
+    int16_t front_q8[D3_W];
+    for (int x = 0; x < D3_W; ++x) {
+        horizon[x] = D3_H;
+        front_q8[x] = -1;
+    }
+
+    for (int i = 0; i < D3_TRACES; ++i) {
+        unsigned age = (unsigned)(i * D3_STEP);
+        int tq = i * 256 / (D3_TRACES - 1);
+        int depth = i * 7 / (D3_TRACES - 1);
+        int mesh = i == 0 || (i & 1) == 0;
+        d3_trace(c, &sc, g_wf_lv[wf_row_age(age)], tq, depth, mesh,
+                 horizon, i == 0 ? front_q8 : 0);
+    }
+    draw_peaks(c, &sc, front_q8);
+    draw_newest(c, front_q8);
 }
 
 static void draw_surface_2d(hb_canvas *c)
 {
-    const int x0 = 12, y0 = 94, y1 = 210;
-    const int ph = y1 - y0;
+    const int x0 = D3_X0, y0 = D3_Y0, ph = D3_H;
     for (int yy = 0; yy < ph; ++yy) {
         unsigned age = (unsigned)(yy * (WF_H - 1)) / (ph - 1);
         const uint8_t *src = g_wf[wf_row_age(age)];
         hb_color *dst = c->pixels + (y0 + yy) * c->stride + x0;
-        for (int x = 0; x < WF_W; ++x)
-            dst[x] = g_ramp[src[x]];
+        for (int x = 0; x < WF_W; ++x) {
+            unsigned idx = ((unsigned)src[x] * 255u + 80u) / 160u;
+            if (idx > 255u) idx = 255u;
+            dst[x] = g_ramp[idx];
+        }
     }
 }
 
@@ -811,10 +1140,9 @@ static void draw_main_ui(hb_canvas *c)
     draw_top_bar(c, peak);
 
     if (g_use_3d) {
-        draw_grid(c, 240);
-        draw_surface_3d(c, 240);
+        draw_surface_3d(c);
     } else {
-        hb_fill_rect(c, 10, 94, 460, 118, HB_RGB(1, 4, 8));
+        hb_fill_rect(c, D3_X0, D3_Y0, D3_W, D3_H, HB_RGB(1, 4, 8));
         draw_surface_2d(c);
     }
 
@@ -822,15 +1150,7 @@ static void draw_main_ui(hb_canvas *c)
 
     /* faint time labels along the right side of the surface */
     for (int s = 0; s < 6; ++s) {
-        int y;
-        if (g_use_3d) {
-            int row = ((5 - s) * (ROWS - 1)) / 5;
-            int half_w, floor_y, height;
-            depth_geometry(row, &half_w, &floor_y, &height);
-            y = floor_y - 2;
-        } else {
-            y = 100 + s * 20;
-        }
+        int y = 204 - s * 17;
         char sec[4] = { (char)('0' + s), 's', 0 };
         draw_text(c, 466, y, sec, 10, 1, COL_DIM, 2);
     }
@@ -916,12 +1236,14 @@ static void cycle_span(void)
     idx = (idx + 1) % n;
     g_span_hz = g_span_steps[idx];
     g_span_set_until = hb_millis() + 1500u;
+    g_d3_peak_valid = false;
     civ_scope_span(g_span_hz);
 }
 
 static void cycle_tilt(void)
 {
     g_tilt_idx = (uint8_t)((g_tilt_idx + 1u) % 3u);
+    g_d3_peak_valid = false;
 }
 
 static void cycle_filter(void)
@@ -973,6 +1295,7 @@ static bool handle_overlay_touch(int x, int y, bool *exit_app)
         if (in_rect(x, y, 240, 84, 146, 32)) {
             g_tilt_idx = 1u;
             g_use_3d = true;
+            g_d3_peak_valid = false;
             g_overlay = OV_NONE;
             return true;
         }
@@ -1016,7 +1339,10 @@ static void handle_touch(int x, int y, bool *exit_app)
         case 0: g_overlay = OV_BAND; break;
         case 1: g_overlay = OV_MODE; break;
         case 2: cycle_filter(); break;
-        case 3: g_use_3d = !g_use_3d; break;
+        case 3:
+            g_use_3d = !g_use_3d;
+            g_d3_peak_valid = false;
+            break;
         case 4: g_overlay = OV_MENU; break;
         default: break;
         }
@@ -1050,6 +1376,8 @@ int main(void)
     for (int r = 0; r < WF_H; ++r)
         for (int x = 0; x < WF_W; ++x)
             g_wf[r][x] = (uint8_t)(16u + ((r * 5u + x * 3u) & 3u));
+    for (int r = 0; r < WF_H; ++r)
+        shape_row((unsigned)r);
     g_last_draw_ms = now;
     g_last_scan_ms = now;
 
