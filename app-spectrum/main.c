@@ -37,8 +37,8 @@
 
 #define WF_W                  456
 #define WF_H                  140
-#define D3_TRACES             128
-#define D3_STEP               1
+#define D3_TRACES             32
+#define D3_STEP               3
 #define D3_BASE               0
 #define D3_SCALE              440
 #define D3_QUIET              (D3_BASE + 4)
@@ -47,6 +47,8 @@
 #define D3_Y0                 92
 #define D3_W                  WF_W
 #define D3_H                  120
+#define D3_SS                 2
+#define D3_SH                 (D3_H * D3_SS)
 #define D3_TINT               180
 #define SCAN_STEP_MS          32u
 #define DRAW_STEP_MS          60u
@@ -108,9 +110,10 @@ static uint8_t g_wf[WF_H][WF_W];
 static uint8_t g_wf_lv[WF_H][WF_W];
 static uint8_t g_wf_floor[WF_H];
 static unsigned g_wf_head;
-static int16_t g_d3_peak[W];
+static int32_t g_d3_peak[W];
 static bool g_d3_peak_valid;
 static uint32_t g_d3_peak_ms;
+static hb_color g_d3_ss[D3_W][D3_SH];
 static uint8_t g_overlay;
 static bool g_use_3d = true;
 static bool g_hold;
@@ -670,7 +673,7 @@ static inline int tilt_level(void)
 static void scene_init(d3_scene *sc)
 {
     int t = tilt_level();
-    sc->hv_q8 = D3_H << 8;
+    sc->hv_q8 = D3_SH << 8;
     sc->amp_q8 = sc->hv_q8 * (75 - 4 * t) / 100;
     sc->rise_q8 = sc->hv_q8 - sc->amp_q8 - (4 << 8);
     sc->shrink_q8 = (90 - 5 * t) * 256 / 100;
@@ -692,22 +695,23 @@ static inline int d3_project_x(const d3_scene *sc, int x, int s_q8)
     return ((sc->cx << 8) + (x - sc->cx) * s_q8) >> 8;
 }
 
-static inline void d3_pixel(hb_canvas *c, int x, int y,
+typedef struct {
+    hb_color *pixels;
+    int stride;
+} d3_target;
+
+static inline void d3_pixel(d3_target *t, int x, int y,
                             hb_color color, unsigned alpha)
 {
-    int gx = D3_X0 + x;
-    int gy = D3_Y0 + y;
     if ((unsigned)x >= (unsigned)D3_W ||
-        (unsigned)y >= (unsigned)D3_H ||
-        (unsigned)gx >= (unsigned)c->w ||
-        (unsigned)gy >= (unsigned)c->h ||
+        (unsigned)y >= (unsigned)D3_SH ||
         !alpha)
         return;
-    hb_color *p = c->pixels + gy * c->stride + gx;
+    hb_color *p = t->pixels + y * t->stride + x;
     *p = alpha >= 255u ? color : blend565(*p, color, alpha);
 }
 
-static void d3_line_fade(hb_canvas *c, int x0, int y0, int x1, int y1,
+static void d3_line_fade(d3_target *t, int x0, int y0, int x1, int y1,
                          hb_color color, int op0, int op1)
 {
     int dx = x1 - x0, dy = y1 - y0;
@@ -715,7 +719,7 @@ static void d3_line_fade(hb_canvas *c, int x0, int y0, int x1, int y1,
     int ady = dy < 0 ? -dy : dy;
     int steps = adx > ady ? adx : ady;
     if (steps <= 0) {
-        d3_pixel(c, x0, y0, color, (unsigned)(op0 > op1 ? op0 : op1));
+        d3_pixel(t, x0, y0, color, (unsigned)(op0 > op1 ? op0 : op1));
         return;
     }
 
@@ -733,14 +737,14 @@ static void d3_line_fade(hb_canvas *c, int x0, int y0, int x1, int y1,
         unsigned a01 = op * fx * (256u - fy) >> 16;
         unsigned a10 = op * (256u - fx) * fy >> 16;
         unsigned a11 = op * fx * fy >> 16;
-        d3_pixel(c, ix, iy, color, a00);
-        d3_pixel(c, ix + 1, iy, color, a01);
-        d3_pixel(c, ix, iy + 1, color, a10);
-        d3_pixel(c, ix + 1, iy + 1, color, a11);
+        d3_pixel(t, ix, iy, color, a00);
+        d3_pixel(t, ix + 1, iy, color, a01);
+        d3_pixel(t, ix, iy + 1, color, a10);
+        d3_pixel(t, ix + 1, iy + 1, color, a11);
     }
 }
 
-static void d3_join(hb_canvas *c, int x, int ya_q8, int yb_q8,
+static void d3_join(d3_target *t, int x, int ya_q8, int yb_q8,
                     int thickness, hb_color color, unsigned op)
 {
     int lo = ya_q8 < yb_q8 ? ya_q8 : yb_q8;
@@ -748,18 +752,18 @@ static void d3_join(hb_canvas *c, int x, int ya_q8, int yb_q8,
     int y0 = lo >> 8;
     int y1 = (hi + 255) >> 8;
     if (y0 < 0) y0 = 0;
-    if (y1 > D3_H) y1 = D3_H;
+    if (y1 > D3_SH) y1 = D3_SH;
     for (int y = y0; y < y1; ++y) {
         int p0 = y << 8, p1 = (y + 1) << 8;
         int a = (p1 < hi ? p1 : hi) - (p0 > lo ? p0 : lo);
         if (a <= 0)
             continue;
         unsigned alpha = op * (unsigned)(a > 256 ? 256 : a) >> 8;
-        d3_pixel(c, x, y, color, alpha);
+        d3_pixel(t, x, y, color, alpha);
     }
 }
 
-static void draw_grid(hb_canvas *c, const d3_scene *sc)
+static void draw_grid(d3_target *t, const d3_scene *sc)
 {
     int foot_f = d3_foot_at(sc, 0);
     int s_back = sc->shrink_q8;
@@ -777,40 +781,40 @@ static void draw_grid(hb_canvas *c, const d3_scene *sc)
         int right = d3_project_x(sc, D3_W - 1, s);
         int fade = 256 - (204 * tq >> 8);
         int op = ((k == 0 ? 230 : 155) * fade) >> 8;
-        d3_line_fade(c, left, foot, right, foot,
+        d3_line_fade(t, left, foot, right, foot,
                      k == 0 ? COL_GRID_EDGE : COL_GRID, op, op);
     }
 
     int foot_f_px = foot_f >> 8;
     int foot_b_px = foot_b >> 8;
-    d3_line_fade(c, 0, foot_f_px, left_b, foot_b_px, COL_GRID, 210, 42);
-    d3_line_fade(c, D3_W - 1, foot_f_px, right_b, foot_b_px,
+    d3_line_fade(t, 0, foot_f_px, left_b, foot_b_px, COL_GRID, 210, 42);
+    d3_line_fade(t, D3_W - 1, foot_f_px, right_b, foot_b_px,
                  COL_GRID, 210, 42);
     for (int k = 1; k <= 7; ++k) {
         int x = D3_W * k / 8;
         int xb = d3_project_x(sc, x, s_back);
-        d3_line_fade(c, x, foot_f_px, xb, foot_b_px,
+        d3_line_fade(t, x, foot_f_px, xb, foot_b_px,
                      COL_GRID, (k & 1) ? 130 : 95, 24);
     }
 
     for (int k = 1; k <= 4; ++k) {
         int yb = foot_b - amp_back * k / 4;
         int yf = foot_f - sc->amp_q8 * k / 4;
-        d3_line_fade(c, left_b, yb >> 8, right_b, yb >> 8,
+        d3_line_fade(t, left_b, yb >> 8, right_b, yb >> 8,
                      COL_WALL, 130, 130);
-        d3_line_fade(c, 0, yf >> 8, left_b, yb >> 8, COL_WALL, 85, 22);
-        d3_line_fade(c, D3_W - 1, yf >> 8, right_b, yb >> 8,
+        d3_line_fade(t, 0, yf >> 8, left_b, yb >> 8, COL_WALL, 85, 22);
+        d3_line_fade(t, D3_W - 1, yf >> 8, right_b, yb >> 8,
                      COL_WALL, 85, 22);
     }
-    d3_line_fade(c, left_b, foot_b >> 8, left_b, top_b >> 8,
+    d3_line_fade(t, left_b, foot_b >> 8, left_b, top_b >> 8,
                  COL_GRID_EDGE, 130, 38);
-    d3_line_fade(c, right_b, foot_b >> 8, right_b, top_b >> 8,
+    d3_line_fade(t, right_b, foot_b >> 8, right_b, top_b >> 8,
                  COL_GRID_EDGE, 130, 38);
 }
 
-static void d3_trace(hb_canvas *c, const d3_scene *sc, const uint8_t *lv,
+static void d3_trace(d3_target *t, const d3_scene *sc, const uint8_t *lv,
                      int tq, int depth, int mesh, int16_t *horizon,
-                     int16_t *front_q8)
+                     int32_t *front_q8)
 {
     int s = d3_s_at(sc, tq);
     int foot_q8 = d3_foot_at(sc, tq);
@@ -821,8 +825,8 @@ static void d3_trace(hb_canvas *c, const d3_scene *sc, const uint8_t *lv,
     if (x0 < 0) x0 = 0;
     if (x1 >= D3_W) x1 = D3_W - 1;
 
-    hb_color fill_lut[D3_H + 1];
-    for (int k = 0; k <= D3_H; ++k) {
+    hb_color fill_lut[D3_SH + 1];
+    for (int k = 0; k <= D3_SH; ++k) {
         int lq8 = amp_s_q8 > 0 ? (k * 255 * 256 + amp_s_q8 / 2) / amp_s_q8 : 0;
         int l = lq8 >> 8;
         if (l > 255) l = 255;
@@ -858,7 +862,7 @@ static void d3_trace(hb_canvas *c, const d3_scene *sc, const uint8_t *lv,
 
         int top_q8 = foot_q8 - ((v * amp_s_q8) >> 8);
         if (front_q8)
-            front_q8[x] = (int16_t)(top_q8 < 0 ? 0 : top_q8);
+            front_q8[x] = top_q8 < 0 ? 0 : top_q8;
         if (v == 0) {
             prev = -1;
             continue;
@@ -874,9 +878,9 @@ static void d3_trace(hb_canvas *c, const d3_scene *sc, const uint8_t *lv,
             int bottom = foot_px + 1;
             if (bottom > horizon[x]) bottom = horizon[x];
             if (bottom > top + D3_RIBBON) bottom = top + D3_RIBBON;
-            d3_pixel(c, x, top, g_pal_ridge[depth][v], 255);
+            d3_pixel(t, x, top, g_pal_ridge[depth][v], 255);
             for (int y = top + 1; y < bottom; ++y)
-                d3_pixel(c, x, y, g_pal_noise[depth], 255);
+                d3_pixel(t, x, y, g_pal_noise[depth], 255);
             horizon[x] = (int16_t)top;
             prev = top + 1;
             continue;
@@ -910,33 +914,33 @@ static void d3_trace(hb_canvas *c, const d3_scene *sc, const uint8_t *lv,
                            : top + 1;
         hb_color ridge = g_pal_ridge[depth][v];
 
-        d3_pixel(c, x, top, ridge, top_cov);
+        d3_pixel(t, x, top, ridge, top_cov);
         for (int y = r0; y < top; ++y)
-            d3_pixel(c, x, y, ridge, 255);
+            d3_pixel(t, x, y, ridge, 255);
         int y = top + 1;
         int ridge_end = r1 + 1;
         if (ridge_end > bottom) ridge_end = bottom;
         for (; y < ridge_end; ++y)
-            d3_pixel(c, x, y, ridge, 255);
+            d3_pixel(t, x, y, ridge, 255);
 
         for (; y < bottom; ++y) {
             int k = foot_px - y;
             if (k < 0) k = 0;
-            if (k > D3_H) k = D3_H;
-            d3_pixel(c, x, y, fill_lut[k], 255);
+            if (k > D3_SH) k = D3_SH;
+            d3_pixel(t, x, y, fill_lut[k], 255);
         }
         horizon[x] = (int16_t)(r0 < top ? r0 : top);
         prev = top + 1;
     }
 }
 
-static void draw_peaks(hb_canvas *c, const d3_scene *sc, int16_t *front_q8)
+static void draw_peaks(d3_target *t, const d3_scene *sc, int32_t *front_q8)
 {
     int floor_q8 = (sc->hv_q8 - (2 << 8));
     uint32_t now = hb_millis();
     if (!g_d3_peak_valid) {
         for (int x = 0; x < D3_W; ++x)
-            g_d3_peak[x] = front_q8[x] >= 0 ? front_q8[x] : (int16_t)floor_q8;
+            g_d3_peak[x] = front_q8[x] >= 0 ? front_q8[x] : floor_q8;
         g_d3_peak_ms = now;
         g_d3_peak_valid = true;
         return;
@@ -957,10 +961,10 @@ static void draw_peaks(hb_canvas *c, const d3_scene *sc, int16_t *front_q8)
         int p = g_d3_peak[x] + fall;
         if (p > front_q8[x]) p = front_q8[x];
         if (p > floor_q8) p = floor_q8;
-        g_d3_peak[x] = (int16_t)p;
+        g_d3_peak[x] = p;
         int height = front_q8[x] - p;
         if (last_x >= 0 && (height > 255 || last_height > 255)) {
-            d3_join(c, x, last_peak, p, 1, peak_col, 140);
+            d3_join(t, x, last_peak, p, D3_SS, peak_col, 140);
         }
         last_x = x;
         last_peak = p;
@@ -968,7 +972,7 @@ static void draw_peaks(hb_canvas *c, const d3_scene *sc, int16_t *front_q8)
     }
 }
 
-static void draw_newest(hb_canvas *c, int16_t *front_q8)
+static void draw_newest(d3_target *t, int32_t *front_q8)
 {
     const hb_color accent = HB_RGB(255, 72, 36);
     for (int x = 0; x < D3_W; ++x) {
@@ -977,31 +981,44 @@ static void draw_newest(hb_canvas *c, int16_t *front_q8)
         int prev = x > 0 && front_q8[x - 1] >= 0 ? front_q8[x - 1] : front_q8[x];
         int top = prev < front_q8[x] ? prev : front_q8[x];
         int bot = prev > front_q8[x] ? prev : front_q8[x];
-        int y0 = (top >> 8) - 2;
-        int y1 = (bot >> 8) + 4;
+        int y0 = (top >> 8) - 2 * D3_SS;
+        int y1 = (bot >> 8) + 2 * D3_SS + 2;
         if (y0 < 0) y0 = 0;
-        if (y1 >= D3_H) y1 = D3_H - 1;
+        if (y1 >= D3_SH) y1 = D3_SH - 1;
         for (int y = y0; y <= y1; ++y)
-            d3_pixel(c, x, y, accent, 102);
+            d3_pixel(t, x, y, accent, 102);
     }
     for (int x = 0; x < D3_W; ++x) {
         if (front_q8[x] < 0)
             continue;
         int prev = x > 0 && front_q8[x - 1] >= 0 ? front_q8[x - 1] : front_q8[x];
-        d3_join(c, x, prev, front_q8[x], 2, accent, 255);
+        d3_join(t, x, prev, front_q8[x], 2 * D3_SS, accent, 255);
     }
+}
+
+static inline hb_color average565(hb_color a, hb_color b)
+{
+    unsigned r = (((a >> 11) & 31u) + ((b >> 11) & 31u) + 1u) >> 1;
+    unsigned g = (((a >> 5) & 63u) + ((b >> 5) & 63u) + 1u) >> 1;
+    unsigned bl = ((a & 31u) + (b & 31u) + 1u) >> 1;
+    return (hb_color)((r << 11) | (g << 5) | bl);
 }
 
 static void draw_surface_3d(hb_canvas *c)
 {
+    d3_target target = { &g_d3_ss[0][0], D3_SH };
+    hb_color *clear = target.pixels;
+    for (int i = 0; i < D3_W * D3_SH; ++i)
+        clear[i] = COL_BG;
+
     d3_scene sc;
     scene_init(&sc);
-    draw_grid(c, &sc);
+    draw_grid(&target, &sc);
 
     int16_t horizon[D3_W];
-    int16_t front_q8[D3_W];
+    int32_t front_q8[D3_W];
     for (int x = 0; x < D3_W; ++x) {
-        horizon[x] = D3_H;
+        horizon[x] = D3_SH;
         front_q8[x] = -1;
     }
 
@@ -1010,11 +1027,19 @@ static void draw_surface_3d(hb_canvas *c)
         int tq = i * 256 / (D3_TRACES - 1);
         int depth = i * 7 / (D3_TRACES - 1);
         int mesh = i == 0 || (i & 1) == 0;
-        d3_trace(c, &sc, g_wf_lv[wf_row_age(age)], tq, depth, mesh,
+        d3_trace(&target, &sc, g_wf_lv[wf_row_age(age)], tq, depth, mesh,
                  horizon, i == 0 ? front_q8 : 0);
     }
-    draw_peaks(c, &sc, front_q8);
-    draw_newest(c, front_q8);
+    draw_peaks(&target, &sc, front_q8);
+    draw_newest(&target, front_q8);
+
+    for (int y = 0; y < D3_H; ++y) {
+        hb_color *a = &g_d3_ss[y * D3_SS][0];
+        hb_color *b = &g_d3_ss[y * D3_SS + 1][0];
+        hb_color *dst = c->pixels + (D3_Y0 + y) * c->stride + D3_X0;
+        for (int x = 0; x < D3_W; ++x)
+            dst[x] = average565(a[x], b[x]);
+    }
 }
 
 static void draw_surface_2d(hb_canvas *c)
