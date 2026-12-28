@@ -8,6 +8,7 @@ committed, so normal builds do not need the external font files.
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 
 if not os.environ.get("CJK_FALLBACK_FONT"):
@@ -23,14 +24,24 @@ from gen_ft8_assets import cn_glyph_mask
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "app-bpm"
+MAIN = OUT / "main.c"
 
-CHARS = "".join(dict.fromkeys(
-    "授时中国美国本地间接收校准恢复退出等待信号搜索完成锁定调谐失败已中文"
-    "菜单设置语言国家频率时区返回"
-))
+
+def source_cjk_chars() -> str:
+    """Collect CJK characters from string literals in the BPM UI source."""
+    source = MAIN.read_text(encoding="utf-8")
+    literals = "".join(re.findall(r'"(?:\\.|[^"\\])*"', source))
+    return "".join(dict.fromkeys(
+        ch for ch in literals if "\u3400" <= ch <= "\u9fff"
+    ))
+
+
+CHARS = source_cjk_chars()
 
 
 def main() -> None:
+    if not CHARS:
+        raise RuntimeError(f"no CJK characters found in {MAIN}")
     glyphs = []
     masks = bytearray()
     for ch in sorted(CHARS, key=ord):

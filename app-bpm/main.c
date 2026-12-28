@@ -24,6 +24,13 @@
 #define RAIL_W        102
 #define CONTENT_RIGHT 368
 #define KEY_H         32
+#define TZ_ROW_Y      236
+#define TZ_KEY_Y      238
+#define TZ_KEY_W      36
+#define TZ_KEY_H      24
+#define TZ_MINUS_X    222
+#define TZ_VALUE_CX   284
+#define TZ_PLUS_X     310
 
 /* IC-7300 1.43 selected-VFO state. */
 #define FW_VFO_STATE_BASE  0x203deaacu
@@ -71,6 +78,8 @@ static bpm_coded_t g_bpmc;
 enum { PAGE_MAIN, PAGE_SETTINGS };
 static int g_page = PAGE_MAIN;
 static int g_lang_zh = 1;
+enum { TZ_MIN = -12 * 60, TZ_MAX = 14 * 60, TZ_STEP = 30 };
+static int g_tz_minutes = 8 * 60;
 static int g_region = REGION_CN;
 static unsigned g_band_index[REGION_COUNT];
 static int g_calibrating;
@@ -546,6 +555,31 @@ static void add_time_minutes(bpm_time_t *t, int minutes)
     }
 }
 
+static void adjust_timezone(int delta_minutes)
+{
+    int next = g_tz_minutes + delta_minutes;
+    if (next < TZ_MIN)
+        next = TZ_MIN;
+    if (next > TZ_MAX)
+        next = TZ_MAX;
+    g_tz_minutes = next;
+}
+
+static void format_timezone(char *out, int minutes)
+{
+    char *p = out;
+    if (minutes < 0) {
+        *p++ = '-';
+        minutes = -minutes;
+    } else {
+        *p++ = '+';
+    }
+    p = put_2(p, (unsigned)minutes / 60u);
+    *p++ = ':';
+    p = put_2(p, (unsigned)minutes % 60u);
+    *p = 0;
+}
+
 static int rtc_snapshot_time(bpm_time_t *t)
 {
     uint8_t raw[7];
@@ -749,7 +783,7 @@ static char *put_datetime(char *p, const bpm_time_t *t)
 
 static void format_rtc_line(char *out)
 {
-    char *p = put_str(out, tr("RTC ", "RTC时间 "));
+    char *p = put_str(out, tr("LOCAL ", "本地时间 "));
     uint8_t t[7];
     fw_rtc_snapshot(t);
     if (t[1] < 1 || t[1] > 12 || t[2] < 1 || t[2] > 31 ||
@@ -765,8 +799,8 @@ static void format_rtc_line(char *out)
     now.hour = t[4];
     now.minute = t[5];
     now.second = t[6];
+    add_time_minutes(&now, g_tz_minutes);
     p = put_datetime(p, &now);
-    p = put_str(p, " UTC");
     *p = 0;
 }
 
@@ -779,8 +813,8 @@ static void format_rx_line(char *out)
         *p = 0;
         return;
     }
+    add_time_minutes(&now, g_tz_minutes);
     p = put_datetime(p, &now);
-    p = put_str(p, " UTC");
     *p = 0;
 }
 
@@ -827,13 +861,14 @@ static void format_status(char *out, uint32_t now)
         return;
     }
     if (g_cal_result == 2 && (int32_t)(g_cal_ok_until - now) > 0) {
+        bpm_time_t local = g_last_time;
+        add_time_minutes(&local, g_tz_minutes);
         p = put_str(p, tr("SYNCED ", "校准完成 "));
-        p = put_2(p, g_last_time.hour);
+        p = put_2(p, local.hour);
         *p++ = ':';
-        p = put_2(p, g_last_time.minute);
+        p = put_2(p, local.minute);
         *p++ = ':';
-        p = put_2(p, g_last_time.second);
-        p = put_str(p, " UTC");
+        p = put_2(p, local.second);
         *p = 0;
         return;
     }
@@ -855,18 +890,6 @@ static void format_status(char *out, uint32_t now)
     } else {
         p = put_str(p, tr("WAIT SIGNAL", "等待信号"));
         *p = 0;
-    }
-}
-
-static const char *band_text(const station_t *s)
-{
-    switch (s->hz) {
-    case 2500000u: return "2.5M";
-    case 5000000u: return "5M";
-    case 10000000u: return "10M";
-    case 15000000u: return "15M";
-    case 20000000u: return "20M";
-    default: return "--";
     }
 }
 
@@ -970,9 +993,22 @@ static void draw_settings_page(hb_canvas *c)
                          : tr("USA WWV", "美国 WWV"),
                      12, col_green);
 
-    draw_key(c, 4, 236, 364, 28, col_panel, col_border);
-    draw_text(c, 12, 254, tr("FREQ", "频率"), 12, col_white, 0);
-    draw_right_label(c, 360, 254, band_text(current_station()), 12, col_green);
+    draw_key(c, 4, TZ_ROW_Y, 364, 28, col_panel, col_border);
+    draw_text(c, 12, 254, tr("TIMEZONE", "时区"), 12, col_white, 0);
+
+    char tz[8];
+    format_timezone(tz, g_tz_minutes);
+    hb_color minus_color = g_tz_minutes > TZ_MIN ? col_green : col_dim;
+    hb_color plus_color = g_tz_minutes < TZ_MAX ? col_green : col_dim;
+    draw_key(c, TZ_MINUS_X, TZ_KEY_Y, TZ_KEY_W, TZ_KEY_H,
+             col_panel, col_border);
+    draw_text(c, TZ_MINUS_X + TZ_KEY_W / 2, 254, "-", 14,
+              minus_color, 1);
+    draw_text(c, TZ_VALUE_CX, 254, tz, 12, col_green, 1);
+    draw_key(c, TZ_PLUS_X, TZ_KEY_Y, TZ_KEY_W, TZ_KEY_H,
+             col_panel, col_border);
+    draw_text(c, TZ_PLUS_X + TZ_KEY_W / 2, 254, "+", 14,
+              plus_color, 1);
 
     draw_rail_key(c, 170, 28, "BACK", "返回", col_panel, col_white);
 }
@@ -1011,20 +1047,20 @@ static void cycle_band_step(int delta)
     reload_station();
 }
 
-static void cycle_band(void)
-{
-    cycle_band_step(1);
-}
-
 static void handle_touch(int x, int y, int *exit_now)
 {
     if (g_page == PAGE_SETTINGS) {
         if (point_in(x, y, 4, 170, 364, 28)) {
             g_lang_zh = !g_lang_zh;
+            g_tz_minutes = g_lang_zh ? 8 * 60 : -5 * 60;
         } else if (point_in(x, y, 4, 203, 364, 28)) {
             toggle_region();
-        } else if (point_in(x, y, 4, 236, 364, 28)) {
-            cycle_band();
+        } else if (point_in(x, y, TZ_MINUS_X, TZ_KEY_Y,
+                            TZ_KEY_W, TZ_KEY_H)) {
+            adjust_timezone(-TZ_STEP);
+        } else if (point_in(x, y, TZ_PLUS_X, TZ_KEY_Y,
+                            TZ_KEY_W, TZ_KEY_H)) {
+            adjust_timezone(TZ_STEP);
         } else if (point_in(x, y, RAIL_X, 170, RAIL_W, 28)) {
             g_page = PAGE_MAIN;
         }
