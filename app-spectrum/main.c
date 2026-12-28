@@ -37,7 +37,7 @@
 
 #define WF_W                  456
 #define WF_H                  140
-#define D3_TRACES             32
+#define D3_TRACES             33
 #define D3_STEP               3
 #define D3_BASE               0
 #define D3_SCALE              440
@@ -47,7 +47,7 @@
 #define D3_Y0                 92
 #define D3_W                  WF_W
 #define D3_H                  120
-#define D3_SS                 2
+#define D3_SS                 1
 #define D3_SH                 (D3_H * D3_SS)
 #define D3_TINT               180
 #define SCAN_STEP_MS          32u
@@ -117,7 +117,7 @@ static unsigned g_wf_head;
 static int32_t g_d3_peak[W];
 static bool g_d3_peak_valid;
 static uint32_t g_d3_peak_ms;
-static hb_color g_d3_ss[D3_W][D3_SH];
+static hb_color g_d3_ss[D3_W * D3_SH];
 static uint8_t g_overlay;
 static bool g_use_3d = true;
 static bool g_hold;
@@ -943,8 +943,7 @@ static void d3_trace(d3_target *t, const d3_scene *sc, const uint8_t *lv,
                      int tq, int depth, int mesh, int16_t *horizon,
                      int32_t *front_q8)
 {
-    /* Spectra move straight back along time; only the grid uses perspective. */
-    int s = 256;
+    int s = d3_s_at(sc, tq);
     int foot_q8 = d3_foot_at(sc, tq);
     int amp_s_q8 = (sc->amp_q8 * s) >> 8;
     int foot_px = foot_q8 >> 8;
@@ -1134,7 +1133,7 @@ static inline hb_color average565(hb_color a, hb_color b)
 
 static void draw_surface_3d(hb_canvas *c, uint32_t center, uint32_t half)
 {
-    d3_target target = { &g_d3_ss[0][0], D3_SH };
+    d3_target target = { g_d3_ss, D3_SH };
     hb_color *clear = target.pixels;
     for (int i = 0; i < D3_W * D3_SH; ++i)
         clear[i] = COL_BG;
@@ -1164,11 +1163,17 @@ static void draw_surface_3d(hb_canvas *c, uint32_t center, uint32_t half)
     draw_newest(&target, front_q8);
 
     for (int y = 0; y < D3_H; ++y) {
-        hb_color *a = &g_d3_ss[y * D3_SS][0];
-        hb_color *b = &g_d3_ss[y * D3_SS + 1][0];
+#if D3_SS == 1
+        hb_color *dst = c->pixels + (D3_Y0 + y) * c->stride + D3_X0;
+        for (int x = 0; x < D3_W; ++x)
+            dst[x] = g_d3_ss[y * D3_SH + x];
+#else
+        hb_color *a = g_d3_ss + y * D3_SS * D3_SH;
+        hb_color *b = a + D3_SH;
         hb_color *dst = c->pixels + (D3_Y0 + y) * c->stride + D3_X0;
         for (int x = 0; x < D3_W; ++x)
             dst[x] = average565(a[x], b[x]);
+#endif
     }
 }
 
