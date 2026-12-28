@@ -862,33 +862,6 @@ static void d3_join(d3_target *t, int x, int ya_q8, int yb_q8,
     }
 }
 
-static int freq_grid_refs(uint32_t center, uint32_t half, int *xs)
-{
-    static const int mult[3] = { 1, 2, 5 };
-    int64_t left = (int64_t)center - half;
-    int64_t span = (int64_t)half * 2;
-    int64_t step = 0;
-    for (int64_t dec = 1000; !step; dec *= 10) {
-        for (int i = 0; i < 3; ++i) {
-            if (dec * mult[i] * 7 >= span) {
-                step = dec * mult[i];
-                break;
-            }
-        }
-    }
-
-    int edge_gap = D3_W * 100 / 800;
-    int n = 0;
-    for (int64_t f = (left / step + 1) * step;
-         f < left + span && n < 8; f += step) {
-        int x = (int)((f - left) * D3_W / span);
-        if (x < edge_gap || x > D3_W - edge_gap)
-            continue;
-        xs[n++] = x;
-    }
-    return n;
-}
-
 static inline int d3_fade(int tq)
 {
     return 256 - (204 * tq >> 8);
@@ -900,8 +873,7 @@ static inline int d3_op(int op)
     return op > 255 ? 255 : op;
 }
 
-static void draw_grid(d3_target *t, const d3_scene *sc,
-                      const int *refs, int n_refs)
+static void draw_grid(d3_target *t, const d3_scene *sc)
 {
     int foot_f = d3_foot_at(sc, 0);
     int s_back = sc->shrink_q8;
@@ -929,12 +901,6 @@ static void draw_grid(d3_target *t, const d3_scene *sc,
                  COL_GRID, d3_op(204), d3_op((204 * fade_back) >> 8));
     d3_line_fade(t, D3_W - 1, foot_f_px, right_b, foot_b_px,
                  COL_GRID, d3_op(204), d3_op((204 * fade_back) >> 8));
-    for (int i = 0; i < n_refs; ++i) {
-        int x = refs[i];
-        int xb = d3_project_x(sc, x, s_back);
-        d3_line_fade(t, x, foot_f_px, xb, foot_b_px,
-                     COL_GRID, d3_op(178), d3_op((178 * fade_back) >> 8));
-    }
 
     for (int k = 1; k <= 4; ++k) {
         int yb = foot_b - amp_back * k / 4;
@@ -947,12 +913,6 @@ static void draw_grid(d3_target *t, const d3_scene *sc,
                  COL_WALL, d3_op(corner_op), d3_op(corner_op));
     d3_line_fade(t, right_b, foot_b >> 8, right_b, top_b >> 8,
                  COL_WALL, d3_op(corner_op), d3_op(corner_op));
-    for (int i = 0; i < n_refs; ++i) {
-        int xb = d3_project_x(sc, refs[i], s_back);
-        d3_line_fade(t, xb, foot_b >> 8, xb, top_b >> 8,
-                     COL_GRID, d3_op((158 * fade_back) >> 8),
-                     d3_op((158 * fade_back) >> 8));
-    }
 }
 
 static void d3_trace(d3_target *t, const d3_scene *sc, const uint8_t *lv,
@@ -1147,7 +1107,7 @@ static inline hb_color average565(hb_color a, hb_color b)
     return (hb_color)((r << 11) | (g << 5) | bl);
 }
 
-static void draw_surface_3d(hb_canvas *c, uint32_t center, uint32_t half)
+static void draw_surface_3d(hb_canvas *c)
 {
     d3_target target = { g_d3_ss, D3_SH };
     hb_color *clear = target.pixels;
@@ -1156,9 +1116,7 @@ static void draw_surface_3d(hb_canvas *c, uint32_t center, uint32_t half)
 
     d3_scene sc;
     scene_init(&sc);
-    int refs[8];
-    int n_refs = freq_grid_refs(center, half, refs);
-    draw_grid(&target, &sc, refs, n_refs);
+    draw_grid(&target, &sc);
 
     int16_t horizon[D3_W];
     int32_t front_q8[D3_W];
@@ -1406,7 +1364,7 @@ static void draw_main_ui(hb_canvas *c)
     draw_top_bar(c, peak);
 
     if (g_use_3d) {
-        draw_surface_3d(c, center, half);
+        draw_surface_3d(c);
     } else {
         hb_fill_rect(c, D3_X0, D3_Y0, D3_W, D3_H, HB_RGB(1, 4, 8));
         draw_surface_2d(c);
