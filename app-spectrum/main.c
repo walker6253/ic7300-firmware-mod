@@ -17,6 +17,7 @@
 #include "hb/input.h"
 
 #include "../app/font705.h"
+#include "freq_font.h"
 
 #define W 480
 #define H 272
@@ -34,9 +35,9 @@
 #define VFO_SELECT_ADDR       0x203902d6u
 #define FW_TX_ADDR            0x203902d4u
 
-#define BINS                  64
-#define ROWS                  20
-#define HIST_STEP_MS          260u
+#define WF_W                  456
+#define WF_H                  140
+#define ROWS                  24
 #define SCAN_STEP_MS          32u
 #define DRAW_STEP_MS          60u
 
@@ -90,8 +91,8 @@ static const char *const g_smeter_labels[17] = {
 static hb_color g_ramp[161];
 static hb_color g_ramp_dark[4][161];
 
-static uint16_t g_live[BINS];
-static uint16_t g_hist[ROWS - 1][BINS];
+static uint8_t g_wf[WF_H][WF_W];
+static unsigned g_wf_head;
 static uint8_t g_overlay;
 static bool g_use_3d = true;
 static bool g_hold;
@@ -100,9 +101,7 @@ static uint32_t g_span_hz = 25000u;
 static uint32_t g_orig_span_hz = 25000u;
 static bool g_orig_scope_on;
 static uint8_t g_filter = 1u;
-static bool g_hist_ready;
 static uint32_t g_last_scan_ms;
-static uint32_t g_last_hist_ms;
 static uint32_t g_last_draw_ms;
 static uint32_t g_scope_retry_at;
 static uint32_t g_span_set_until;
@@ -231,6 +230,36 @@ static int draw_text(hb_canvas *c, int x, int baseline, const char *s,
         pen += gl->adv * scale;
     }
     return w;
+}
+
+/* Native 46 px frequency glyphs: no upscaling / block artefacts. */
+static void draw_frequency_hd(hb_canvas *c, int x, int baseline, const char *s)
+{
+    int pen = x;
+    while (*s) {
+        char ch = *s++;
+        int idx;
+        if (ch >= '0' && ch <= '9') idx = ch - '0';
+        else if (ch == '.') idx = 10;
+        else continue;
+        const FreqGlyph *gl = &freq_glyphs[idx];
+        int gx = pen + gl->xoff;
+        int gy = baseline + gl->yoff;
+        const uint8_t *px = freq_blob + gl->at;
+        for (int row = 0; row < gl->h; ++row) {
+            int y = gy + row;
+            if ((unsigned)y >= (unsigned)c->h)
+                continue;
+            hb_color *dst = c->pixels + y * c->stride;
+            for (int col = 0; col < gl->w; ++col) {
+                unsigned a = px[row * gl->w + col];
+                int xx = gx + col;
+                if (a && (unsigned)xx < (unsigned)c->w)
+                    dst[xx] = blend565(dst[xx], COL_WHITE, a);
+            }
+        }
+        pen += gl->adv;
+    }
 }
 
 static char *put_uint(char *p, uint32_t v)
@@ -452,7 +481,7 @@ static void build_palette(void)
     static const uint8_t rr[] = { 4, 10, 8, 12, 40, 150, 250, 255 };
     static const uint8_t gg[] = { 16, 48, 104, 168, 220, 240, 220, 190 };
     static const uint8_t bb[] = { 32, 76, 128, 150, 165, 110, 80, 60 };
-    static const uint16_t shade[] = { 225, 180, 140, 100 };
+    static const uint16_t shade[] = { 250, 220, 190, 160 };
 
     for (int i = 0; i <= 160; ++i) {
         int k = 0;
@@ -473,60 +502,47 @@ static void build_palette(void)
     }
 }
 
-static void copy_row(uint16_t *dst, const uint16_t *src)
+static unsigned wf_row_age(unsigned age)
 {
-    for (int i = 0; i < BINS; ++i)
-        dst[i] = src[i];
+    if (age >= WF_H)
+        age = WF_H - 1u;
+    int idx = (int)g_wf_head - 1 - (int)age;
+    while (idx < 0)
+        idx += WF_H;
+    return (unsigned)idx;
 }
 
-static void shift_history(void)
-{
-    for (int r = ROWS - 2; r > 0; --r)
-        copy_row(g_hist[r], g_hist[r - 1]);
-    copy_row(g_hist[0], g_live);
-}
-
-static void read_scope(uint32_t now)
+static void read_scope(void)
 {
     if (g_hold)
         return;
     const volatile uint8_t *p = (const volatile uint8_t *)SCOPE_WAVE_ADDR;
-    for (int b = 0; b < BINS; ++b) {
-        unsigned s = ((unsigned)b * SCOPE_WAVE_POINTS) / BINS;
-        unsigned e = ((unsigned)(b + 1) * SCOPE_WAVE_POINTS) / BINS;
-        if (e <= s) e = s + 1u;
-        unsigned m = 0;
-        unsigned mid = 0;
-        unsigned mid_i = (s + e) / 2u;
-        for (unsigned i = s; i < e; ++i) {
-            unsigned v = p[i];
-            if (v > m) m = v;
-            if (i == mid_i) mid = v;
-        }
-        /* Keep narrow peaks from the bin maximum, but use the centre sample
-         * on flat noise so the surface has natural sweep-to-sweep texture. */
-        m = (m > mid + 6u) ? m : mid;
-        if (m < 8u) m = 8u;
-        m = (m * 5u + 2u) / 4u;
-        if (m > 160u) m = 160u;
-        g_live[b] = (uint16_t)m;
+    uint8_t *dst = g_wf[g_wf_head];
+    for (int x = 0; x < WF_W; ++x) {
+        int pos = (x * (SCOPE_WAVE_POINTS - 1u) * 256) / (WF_W - 1);
+        int i0 = pos >> 8;
+        int frac = pos & 255;
+        int i1 = i0 < (int)SCOPE_WAVE_POINTS - 1 ? i0 + 1 : i0;
+        unsigned v0 = p[i0], v1 = p[i1];
+        unsigned v = (v0 * (unsigned)(256 - frac) +
+                      v1 * (unsigned)frac) >> 8;
+        if (v < 8u) v = 8u;
+        v = (v * 5u + 2u) / 4u;
+        if (v > 160u) v = 160u;
+        dst[x] = (uint8_t)v;
     }
-    if (!g_hist_ready) {
-        for (int r = 0; r < ROWS - 1; ++r)
-            copy_row(g_hist[r], g_live);
-        g_hist_ready = true;
-        g_last_hist_ms = now;
-    } else if ((uint32_t)(now - g_last_hist_ms) >= HIST_STEP_MS) {
-        shift_history();
-        g_last_hist_ms = now;
-    }
+    g_wf_head++;
+    if (g_wf_head >= WF_H)
+        g_wf_head = 0;
 }
 
-static uint16_t row_amp(int row, int bin)
+static int wf_peak(void)
 {
-    if (row == 0)
-        return g_live[bin];
-    return g_hist[row - 1][bin];
+    const uint8_t *p = g_wf[wf_row_age(0)];
+    int peak = 0;
+    for (int i = 0; i < WF_W; ++i)
+        if ((int)p[i] > peak) peak = p[i];
+    return peak;
 }
 
 static int depth_geometry(int row, int *half_w, int *floor_y, int *height)
@@ -585,27 +601,40 @@ static void draw_surface_3d(hb_canvas *c, int cx)
         int nhalf = 0, nfloor = 0, nheight = 0;
         if (r < ROWS - 1)
             depth_geometry(r + 1, &nhalf, &nfloor, &nheight);
-        int shade = (r * 4) / ROWS;
+        int shade = ((ROWS - 1 - r) * 4) / ROWS;
         if (shade > 3) shade = 3;
+        unsigned age = (unsigned)((ROWS - 1 - r) * (WF_H - 1)) / (ROWS - 1);
+        const uint8_t *src = g_wf[wf_row_age(age)];
+        const uint8_t *src_next = 0;
+        if (r < ROWS - 1) {
+            unsigned age2 = (unsigned)((ROWS - 2 - r) * (WF_H - 1)) / (ROWS - 1);
+            src_next = g_wf[wf_row_age(age2)];
+        }
         int left = cx - half;
         int span = 2 * half;
         int nleft = cx - nhalf;
         int nspan = 2 * nhalf;
 
         for (int x = left; x <= cx + half; ++x) {
-            int pos = ((x - left) * (BINS - 1) * 256) / span;
+            int pos = ((x - left) * (WF_W - 1) * 256) / span;
             int bi = pos >> 8;
             int frac = pos & 255;
-            if (bi >= BINS - 1) {
-                bi = BINS - 2;
+            if (bi >= WF_W - 1) {
+                bi = WF_W - 2;
                 frac = 255;
             }
-            unsigned a0 = row_amp(r, bi);
-            unsigned a1 = row_amp(r, bi + 1);
+            unsigned a0 = src[bi];
+            unsigned a1 = src[bi + 1];
             unsigned amp = (a0 * (unsigned)(256 - frac) +
                             a1 * (unsigned)frac) >> 8;
+            unsigned al = src[bi > 2 ? bi - 2 : 0];
+            unsigned ar = src[bi + 3 < WF_W ? bi + 3 : WF_W - 1];
+            amp = (al + amp * 2u + ar) >> 2;
             if (amp > 160u) amp = 160u;
-            int ytop = floor_y - (int)((amp * (unsigned)height) / 160u);
+            int yfix = floor_y * 16 -
+                       (int)((amp * (unsigned)height * 16u) / 160u);
+            int ytop = yfix >> 4;
+            int yfrac = yfix & 15;
 
             int ybot;
             if (r == ROWS - 1) {
@@ -613,17 +642,20 @@ static void draw_surface_3d(hb_canvas *c, int cx)
             } else if (x < cx - nhalf || x > cx + nhalf) {
                 ybot = nfloor;
             } else {
-                int pos2 = ((x - nleft) * (BINS - 1) * 256) / nspan;
+                int pos2 = ((x - nleft) * (WF_W - 1) * 256) / nspan;
                 int bj = pos2 >> 8;
                 int frac2 = pos2 & 255;
-                if (bj >= BINS - 1) {
-                    bj = BINS - 2;
+                if (bj >= WF_W - 1) {
+                    bj = WF_W - 2;
                     frac2 = 255;
                 }
-                unsigned b0 = row_amp(r + 1, bj);
-                unsigned b1 = row_amp(r + 1, bj + 1);
+                unsigned b0 = src_next[bj];
+                unsigned b1 = src_next[bj + 1];
                 unsigned amp2 = (b0 * (unsigned)(256 - frac2) +
                                  b1 * (unsigned)frac2) >> 8;
+                unsigned bl = src_next[bj > 2 ? bj - 2 : 0];
+                unsigned br = src_next[bj + 3 < WF_W ? bj + 3 : WF_W - 1];
+                amp2 = (bl + amp2 * 2u + br) >> 2;
                 if (amp2 > 160u) amp2 = 160u;
                 ybot = nfloor - (int)((amp2 * (unsigned)nheight) / 160u);
             }
@@ -633,14 +665,25 @@ static void draw_surface_3d(hb_canvas *c, int cx)
             if (hi > 211) hi = 211;
 
             hb_color fill = g_ramp_dark[shade][amp];
-            for (int y = lo; y <= hi; ++y) {
+            hb_color fill_lo = g_ramp_dark[shade < 3 ? shade + 1 : 3][amp];
+            int mid = (lo + hi) / 2;
+            for (int y = lo; y < mid; ++y) {
                 if ((unsigned)y < (unsigned)c->h)
                     c->pixels[y * c->stride + x] = fill;
             }
+            for (int y = mid; y <= hi; ++y) {
+                if ((unsigned)y < (unsigned)c->h)
+                    c->pixels[y * c->stride + x] = fill_lo;
+            }
             if ((unsigned)ytop < (unsigned)c->h) {
-                c->pixels[ytop * c->stride + x] = g_ramp[amp];
-                if (amp > 112u && ytop + 1 < H)
-                    c->pixels[(ytop + 1) * c->stride + x] = g_ramp_dark[shade][amp];
+                unsigned a1 = (unsigned)(16 - yfrac) * 16u;
+                if (a1 > 255u) a1 = 255u;
+                hb_color *p = &c->pixels[ytop * c->stride + x];
+                *p = blend565(*p, g_ramp[amp], a1);
+                if (yfrac && ytop + 1 < H) {
+                    p = &c->pixels[(ytop + 1) * c->stride + x];
+                    *p = blend565(*p, g_ramp[amp], (unsigned)yfrac * 16u);
+                }
             }
         }
     }
@@ -648,19 +691,14 @@ static void draw_surface_3d(hb_canvas *c, int cx)
 
 static void draw_surface_2d(hb_canvas *c)
 {
-    const int x0 = 12, x1 = 468, y0 = 96, y1 = 210;
-    for (int r = 0; r < ROWS; ++r) {
-        int ya = y0 + (r * (y1 - y0)) / ROWS;
-        int yb = y0 + ((r + 1) * (y1 - y0)) / ROWS;
-        if (yb <= ya) yb = ya + 1;
-        for (int b = 0; b < BINS; ++b) {
-            int xa = x0 + (b * (x1 - x0)) / BINS;
-            int xb = x0 + ((b + 1) * (x1 - x0)) / BINS;
-            unsigned amp = row_amp(r, b);
-            hb_color col = g_ramp[amp];
-            for (int y = ya; y < yb; ++y)
-                hb_fill_rect(c, xa, y, xb - xa + 1, 1, col);
-        }
+    const int x0 = 12, y0 = 94, y1 = 210;
+    const int ph = y1 - y0;
+    for (int yy = 0; yy < ph; ++yy) {
+        unsigned age = (unsigned)(yy * (WF_H - 1)) / (ph - 1);
+        const uint8_t *src = g_wf[wf_row_age(age)];
+        hb_color *dst = c->pixels + (y0 + yy) * c->stride + x0;
+        for (int x = 0; x < WF_W; ++x)
+            dst[x] = g_ramp[src[x]];
     }
 }
 
@@ -753,10 +791,7 @@ static void draw_top_bar(hb_canvas *c, int peak)
 
     char freq[20];
     format_frequency(freq, hz);
-    int scale = 3;
-    if (text_width(freq, 15, 3) > 258)
-        scale = 2;
-    draw_text(c, 10, 72, freq, 15, scale, COL_WHITE, 0);
+    draw_frequency_hd(c, 10, 72, freq);
 }
 
 static void draw_main_ui(hb_canvas *c)
@@ -771,9 +806,7 @@ static void draw_main_ui(hb_canvas *c)
     uint32_t low = center > half ? center - half : 0u;
     uint32_t high = center + half;
 
-    int peak = 0;
-    for (int i = 0; i < BINS; ++i)
-        if (g_live[i] > peak) peak = g_live[i];
+    int peak = wf_peak();
 
     draw_top_bar(c, peak);
 
@@ -789,11 +822,17 @@ static void draw_main_ui(hb_canvas *c)
 
     /* faint time labels along the right side of the surface */
     for (int s = 0; s < 6; ++s) {
-        int row = (s * (ROWS - 1)) / 5;
-        int half_w, floor_y, height;
-        depth_geometry(row, &half_w, &floor_y, &height);
-        char sec[4] = { (char)('0' + (5 - s)), 's', 0 };
-        draw_text(c, 466, floor_y - 2, sec, 10, 1, COL_DIM, 2);
+        int y;
+        if (g_use_3d) {
+            int row = ((5 - s) * (ROWS - 1)) / 5;
+            int half_w, floor_y, height;
+            depth_geometry(row, &half_w, &floor_y, &height);
+            y = floor_y - 2;
+        } else {
+            y = 100 + s * 20;
+        }
+        char sec[4] = { (char)('0' + s), 's', 0 };
+        draw_text(c, 466, y, sec, 10, 1, COL_DIM, 2);
     }
 
     char left[16], mid[16], right[16];
@@ -928,7 +967,6 @@ static bool handle_overlay_touch(int x, int y, bool *exit_app)
     } else if (g_overlay == OV_MENU) {
         if (in_rect(x, y, 86, 84, 146, 32)) {
             g_hold = !g_hold;
-            if (!g_hold) g_last_hist_ms = hb_millis();
             g_overlay = OV_NONE;
             return true;
         }
@@ -967,7 +1005,6 @@ static void handle_touch(int x, int y, bool *exit_app)
     }
     if (in_rect(x, y, 426, 74, 50, 20)) {
         g_hold = !g_hold;
-        if (!g_hold) g_last_hist_ms = hb_millis();
         return;
     }
 
@@ -1010,9 +1047,11 @@ int main(void)
     bool exit_prev = false;
     hb_touch prev_touch = { 0 };
     uint32_t now = hb_millis();
+    for (int r = 0; r < WF_H; ++r)
+        for (int x = 0; x < WF_W; ++x)
+            g_wf[r][x] = (uint8_t)(16u + ((r * 5u + x * 3u) & 3u));
     g_last_draw_ms = now;
     g_last_scan_ms = now;
-    g_last_hist_ms = now;
 
     for (;;) {
         now = hb_millis();
@@ -1027,7 +1066,7 @@ int main(void)
         }
 
         if ((uint32_t)(now - g_last_scan_ms) >= SCAN_STEP_MS) {
-            read_scope(now);
+            read_scope();
             g_last_scan_ms = now;
         }
 
