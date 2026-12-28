@@ -37,8 +37,8 @@
 
 #define WF_W                  456
 #define WF_H                  140
-#define D3_TRACES             32
-#define D3_STEP               3
+#define D3_TRACES             128
+#define D3_STEP               1
 #define D3_BASE               0
 #define D3_SCALE              440
 #define D3_QUIET              (D3_BASE + 4)
@@ -49,7 +49,7 @@
 #define D3_H                  120
 #define D3_SS                 2
 #define D3_SH                 (D3_H * D3_SS)
-#define D3_TINT               180
+#define D3_TINT               225
 #define SCAN_STEP_MS          32u
 #define DRAW_STEP_MS          60u
 
@@ -555,9 +555,10 @@ static void build_palette(void)
     for (int d = 0; d < 8; ++d) {
         int tq = d * 256 / 7;
         int fog = 256 - (tq * 150) / 256;
-        int fill_bright = (fog * 3) / 4;
+        int fill_bright = (fog * 15) / 16;
         for (int i = 0; i < 256; ++i) {
-            g_pal_ridge[d][i] = dim565(light565(g_ramp[i]), (unsigned)fog);
+            hb_color ridge = blend565(g_ramp[i], light565(g_ramp[i]), 96);
+            g_pal_ridge[d][i] = dim565(ridge, (unsigned)fog);
             g_pal_fill[d][i] = blend565(
                 COL_PANEL, dim565(g_ramp[i], (unsigned)fill_bright), D3_TINT);
         }
