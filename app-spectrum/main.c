@@ -40,13 +40,12 @@
 #define D3_TRACES             33
 #define D3_STEP               3
 #define D3_BASE               0
-#define D3_SCALE              440
 #define D3_QUIET              (D3_BASE + 4)
 #define D3_RIBBON             3
-#define D3_X0                 12
-#define D3_Y0                 92
-#define D3_W                  WF_W
-#define D3_H                  120
+#define D3_X0                 0
+#define D3_Y0                 38
+#define D3_W                  432
+#define D3_H                  166
 #define D3_SS                 1
 #define D3_SH                 (D3_H * D3_SS)
 #define D3_TINT               180
@@ -94,6 +93,7 @@ static const uint32_t g_span_steps[] = {
 };
 
 static const uint8_t g_tilt_deg[] = { 30u, 38u, 48u };
+static const uint16_t g_rf_scales[] = { 330u, 440u, 580u };
 
 static const char *const g_smeter_labels[17] = {
     "S0", "S1", "S2", "S3", "S4", "S5", "S6", "S7", "S8", "S9",
@@ -107,7 +107,7 @@ static hb_color g_pal_noise[8];
 
 static uint8_t g_wf[WF_H][WF_W];
 static uint8_t g_view_wf[WF_H][WF_W];
-static uint8_t g_wf_lv[WF_H][WF_W];
+static uint8_t g_wf_lv[WF_H][D3_W];
 static uint32_t g_wf_center[WF_H];
 static uint32_t g_wf_half[WF_H];
 static uint32_t g_cache_center;
@@ -122,6 +122,7 @@ static uint8_t g_overlay;
 static bool g_use_3d = true;
 static bool g_hold;
 static uint8_t g_tilt_idx = 1u;
+static uint8_t g_rf_idx = 1u;
 static uint32_t g_span_hz = 25000u;
 static uint32_t g_orig_span_hz = 25000u;
 static bool g_orig_scope_on;
@@ -593,6 +594,7 @@ static void shape_buffer(const uint8_t *raw, uint8_t *out)
 {
     static const uint8_t k[7] = { 1, 6, 15, 20, 15, 6, 1 };
     uint16_t hist[256] = { 0 };
+    uint8_t full[WF_W];
 
     for (int i = 0; i < WF_W; ++i)
         hist[raw[i]]++;
@@ -608,6 +610,7 @@ static void shape_buffer(const uint8_t *raw, uint8_t *out)
     int cut_floor = floor + 10;
     if (cut_floor > 255)
         cut_floor = 255;
+    int scale = g_rf_scales[g_rf_idx];
 
     for (int i = 0; i < WF_W; ++i) {
         int sum = 0;
@@ -617,13 +620,22 @@ static void shape_buffer(const uint8_t *raw, uint8_t *out)
             if (p >= WF_W) p = WF_W - 1;
             sum += k[j + 3] * raw[p];
         }
-        int h = shape_height((sum + 32) >> 6, cut_floor, D3_BASE, D3_SCALE);
+        int h = shape_height((sum + 32) >> 6, cut_floor, D3_BASE, scale);
         if (raw[i] > cut_floor) {
-            int p = shape_height(raw[i], cut_floor, D3_BASE, D3_SCALE);
+            int p = shape_height(raw[i], cut_floor, D3_BASE, scale);
             if (p > h)
                 h = p;
         }
-        out[i] = (uint8_t)h;
+        full[i] = (uint8_t)h;
+    }
+
+    for (int x = 0; x < D3_W; ++x) {
+        int pos = x * (WF_W - 1) * 256 / (D3_W - 1);
+        int i0 = pos >> 8;
+        int frac = pos & 255;
+        int i1 = i0 < WF_W - 1 ? i0 + 1 : i0;
+        out[x] = (uint8_t)((full[i0] * (unsigned)(256 - frac) +
+                            full[i1] * (unsigned)frac + 128u) >> 8);
     }
 }
 
@@ -1187,8 +1199,14 @@ static void draw_surface_2d(hb_canvas *c)
         unsigned age = (unsigned)(yy * (WF_H - 1)) / (ph - 1);
         const uint8_t *src = g_view_wf[wf_row_age(age)];
         hb_color *dst = c->pixels + (y0 + yy) * c->stride + x0;
-        for (int x = 0; x < WF_W; ++x) {
-            unsigned idx = ((unsigned)src[x] * 255u + 80u) / 160u;
+        for (int x = 0; x < D3_W; ++x) {
+            int pos = x * (WF_W - 1) * 256 / (D3_W - 1);
+            int i0 = pos >> 8;
+            int frac = pos & 255;
+            int i1 = i0 < WF_W - 1 ? i0 + 1 : i0;
+            unsigned val = ((unsigned)src[i0] * (unsigned)(256 - frac) +
+                            (unsigned)src[i1] * (unsigned)frac) >> 8;
+            unsigned idx = (val * 255u + 80u) / 160u;
             if (idx > 255u) idx = 255u;
             dst[x] = g_ramp[idx];
         }
@@ -1252,13 +1270,17 @@ static bool in_rect(int x, int y, int rx, int ry, int rw, int rh)
 static void draw_button(hb_canvas *c, int x, int y, int w, int h,
                         const char *label, bool active, hb_color text)
 {
-    hb_color fill = active ? HB_RGB(24, 185, 92) : COL_BTN;
-    hb_color edge = active ? HB_RGB(70, 235, 145) : COL_BTN_EDGE;
+    hb_color fill = active ? HB_RGB(10, 38, 16) : COL_BTN;
+    hb_color edge = active ? HB_RGB(48, 228, 98) : COL_BTN_EDGE;
     hb_fill_rect(c, x, y, w, h, fill);
     hb_fill_rect(c, x, y, w, 1, edge);
     hb_fill_rect(c, x, y + h - 1, w, 1, edge);
     hb_fill_rect(c, x, y, 1, h, edge);
     hb_fill_rect(c, x + w - 1, y, 1, h, edge);
+    hb_fill_rect(c, x, y, 2, 2, COL_BG);
+    hb_fill_rect(c, x + w - 2, y, 2, 2, COL_BG);
+    hb_fill_rect(c, x, y + h - 2, 2, 2, COL_BG);
+    hb_fill_rect(c, x + w - 2, y + h - 2, 2, 2, COL_BG);
     draw_text(c, x + w / 2, y + h / 2 + 5, label, 14, 1,
               active ? COL_WHITE : text, 1);
 }
@@ -1285,27 +1307,30 @@ static void set_toast(const char *s, uint32_t now)
     g_toast_until = now + 1200u;
 }
 
-static void draw_scope_status(hb_canvas *c)
+static void draw_sidebar(hb_canvas *c)
 {
     char span[12];
     format_span(span, g_span_hz);
-
-    draw_text(c, 294, 88, "SPAN", 11, 1, COL_WHITE, 0);
-    draw_plus_minus(c, 329, 88, COL_CYAN);
-    draw_text(c, 340, 88, span, 11, 1, COL_CYAN, 0);
 
     char tilt[8];
     char *tp = tilt;
     tp = put_uint(tp, g_tilt_deg[g_tilt_idx]);
     *tp = 0;
-    draw_text(c, 373, 88, "TILT", 11, 1, g_use_3d ? COL_WHITE : COL_DIM, 0);
-    int tw = draw_text(c, 399, 88, tilt, 11, 1,
-                       g_use_3d ? COL_CYAN : COL_DIM, 0);
-    draw_degree(c, 399 + tw + 2, 78, g_use_3d ? COL_CYAN : COL_DIM);
 
-    draw_text(c, 432, 88, "HOLD", 11, 1, g_hold ? COL_GREEN : COL_WHITE, 0);
-    if (g_hold)
-        hb_fill_rect(c, 432, 90, 34, 1, COL_GREEN);
+    hb_fill_rect(c, 432, 37, 1, 168, HB_RGB(31, 37, 42));
+    draw_text(c, 439, 82, "SPAN", 11, 1, COL_WHITE, 0);
+    draw_plus_minus(c, 439, 103, COL_GREEN);
+    draw_text(c, 451, 103, span, 12, 1, COL_GREEN, 0);
+    hb_fill_rect(c, 439, 114, 33, 1, HB_RGB(54, 63, 69));
+
+    draw_text(c, 439, 136, "TILT", 11, 1, g_use_3d ? COL_WHITE : COL_DIM, 0);
+    int tw = draw_text(c, 439, 156, tilt, 12, 1,
+                       g_use_3d ? COL_GREEN : COL_DIM, 0);
+    draw_degree(c, 439 + tw + 2, 146, g_use_3d ? COL_GREEN : COL_DIM);
+    hb_fill_rect(c, 439, 166, 33, 1, HB_RGB(54, 63, 69));
+
+    draw_text(c, 439, 190, "HOLD", 11, 1, g_hold ? COL_GREEN : COL_WHITE, 0);
+    hb_fill_rect(c, 439, 197, 31, 1, g_hold ? COL_GREEN : HB_RGB(54, 63, 69));
 }
 
 static void draw_top_bar(hb_canvas *c, int peak)
@@ -1315,23 +1340,51 @@ static void draw_top_bar(hb_canvas *c, int peak)
     current_mode(&mode, &data);
     bool tx = ((*(volatile uint8_t *)FW_TX_ADDR) >> 7) != 0;
 
-    draw_text(c, 8, 20, tx ? "TX" : "RX", 14, 1, tx ? COL_RED : COL_GREEN, 0);
-    draw_text(c, 43, 20, mode_name(mode, data), 14, 1, COL_WHITE, 0);
-    draw_text(c, 88, 20, band_name(hz), 14, 1, COL_WHITE, 0);
+    hb_fill_rect(c, 0, 0, W, 37, COL_BG);
+    hb_fill_rect(c, 0, 36, W, 1, HB_RGB(37, 46, 51));
 
-    draw_text(c, 284, 22, selected_vfo() ? "VFO B" : "VFO A", 15, 1, COL_WHITE, 0);
-    unsigned seg = ((unsigned)peak * 16u + 80u) / 160u;
-    if (seg > 16u) seg = 16u;
-    draw_text(c, 470, 22, g_smeter_labels[seg], 14, 1, COL_WHITE, 2);
-    for (unsigned i = 0; i < 16u; ++i) {
-        int x = 284 + (int)i * 11;
-        hb_color col = i < seg ? COL_GREEN : HB_RGB(55, 61, 66);
-        hb_fill_rect(c, x, 32, 9, 6, col);
-    }
+    hb_fill_rect(c, 5, 3, 32, 30, COL_BG);
+    hb_fill_rect(c, 5, 3, 32, 1, HB_RGB(28, 102, 56));
+    hb_fill_rect(c, 5, 32, 32, 1, HB_RGB(28, 102, 56));
+    hb_fill_rect(c, 5, 3, 1, 30, HB_RGB(28, 102, 56));
+    hb_fill_rect(c, 36, 3, 1, 30, HB_RGB(28, 102, 56));
+    draw_text(c, 21, 24, tx ? "TX" : "RX", 14, 1,
+              tx ? COL_RED : COL_GREEN, 1);
+
+    hb_fill_rect(c, 42, 3, 42, 30, COL_BG);
+    hb_fill_rect(c, 42, 3, 42, 1, HB_RGB(53, 62, 68));
+    hb_fill_rect(c, 42, 32, 42, 1, HB_RGB(53, 62, 68));
+    hb_fill_rect(c, 42, 3, 1, 30, HB_RGB(53, 62, 68));
+    hb_fill_rect(c, 83, 3, 1, 30, HB_RGB(53, 62, 68));
+    draw_text(c, 63, 24, mode_name(mode, data), 12, 1, COL_WHITE, 1);
+
+    hb_fill_rect(c, 89, 3, 40, 30, COL_BG);
+    hb_fill_rect(c, 89, 3, 40, 1, HB_RGB(53, 62, 68));
+    hb_fill_rect(c, 89, 32, 40, 1, HB_RGB(53, 62, 68));
+    hb_fill_rect(c, 89, 3, 1, 30, HB_RGB(53, 62, 68));
+    hb_fill_rect(c, 128, 3, 1, 30, HB_RGB(53, 62, 68));
+    draw_text(c, 109, 24, band_name(hz), 12, 1, COL_WHITE, 1);
 
     char freq[20];
     format_frequency(freq, hz);
-    draw_frequency_hd(c, 10, 72, freq);
+    draw_frequency_hd(c, 135, 30, freq);
+
+    hb_fill_rect(c, 270, 7, 1, 26, HB_RGB(40, 48, 54));
+    draw_text(c, 281, 25, selected_vfo() ? "VFO B" : "VFO A", 14, 1, COL_WHITE, 0);
+    hb_fill_rect(c, 321, 7, 1, 26, HB_RGB(40, 48, 54));
+
+    unsigned seg = ((unsigned)peak * 12u + 80u) / 160u;
+    if (seg > 12u) seg = 12u;
+    for (unsigned i = 0; i < 12u; ++i) {
+        int x = 330 + (int)i * 7;
+        hb_color col = i < seg ? COL_GREEN : HB_RGB(53, 60, 65);
+        hb_fill_rect(c, x, 13, 5, 11, col);
+    }
+
+    unsigned label_seg = seg * 16u / 12u;
+    if (label_seg > 16u) label_seg = 16u;
+    draw_text(c, 474, 20, g_smeter_labels[label_seg], 12, 1, COL_WHITE, 2);
+    draw_text(c, 474, 34, "AGC-M", 11, 1, COL_DIM, 2);
 }
 
 static void draw_main_ui(hb_canvas *c)
@@ -1359,38 +1412,33 @@ static void draw_main_ui(hb_canvas *c)
     }
     draw_vfo_overlay(c, half);
 
-    draw_scope_status(c);
-
-    /* faint time labels along the right side of the surface */
-    for (int s = 0; s < 6; ++s) {
-        int y = 204 - s * 17;
-        char sec[4] = { (char)('0' + s), 's', 0 };
-        draw_text(c, 466, y, sec, 10, 1, COL_DIM, 2);
-    }
+    draw_sidebar(c);
 
     char left[16], mid[16], right[16];
     format_mhz4(left, low);
     format_mhz4(mid, center);
     format_mhz4(right, high);
-    draw_text(c, 14, 226, left, 14, 1, COL_WHITE, 0);
-    draw_text(c, 240, 226, mid, 14, 1, COL_WHITE, 1);
-    draw_text(c, 466, 226, right, 14, 1, COL_WHITE, 2);
-    hb_fill_rect(c, 239, 213, 2, 9, COL_GREEN);
+    draw_text(c, 24, 214, left, 14, 1, COL_WHITE, 0);
+    draw_text(c, 216, 214, mid, 14, 1, COL_WHITE, 1);
+    draw_text(c, 408, 214, right, 14, 1, COL_WHITE, 2);
+    hb_fill_rect(c, 215, 203, 2, 8, COL_GREEN);
 
-    static const char *const keys[] = { "BAND", "MODE", "FILTER", "3D", "MENU" };
-    for (int i = 0; i < 5; ++i) {
-        int x = 8 + i * 94;
+    static const char *const keys[] = {
+        "BAND", "MODE", "FILTER", "3D", "RF", "MENU"
+    };
+    for (int i = 0; i < 6; ++i) {
+        int x = 10 + i * 77;
         bool active = (i == 3 && g_use_3d) ||
                       (i == 0 && g_overlay == OV_BAND) ||
                       (i == 1 && g_overlay == OV_MODE) ||
-                      (i == 4 && g_overlay == OV_MENU);
-        draw_button(c, x, 232, 88, 35, keys[i], active, COL_WHITE);
+                      (i == 5 && g_overlay == OV_MENU);
+        draw_button(c, x, 224, 72, 43, keys[i], active, COL_WHITE);
     }
 
     if (g_toast[0] && (int32_t)(g_toast_until - hb_millis()) > 0) {
         int tw = text_width(g_toast, 12, 1);
-        hb_fill_rect(c, 240 - tw / 2 - 5, 202, tw + 10, 14, HB_RGB(10, 15, 19));
-        draw_text(c, 240, 212, g_toast, 12, 1, COL_AMBER, 1);
+        hb_fill_rect(c, 216 - tw / 2 - 5, 188, tw + 10, 14, HB_RGB(10, 15, 19));
+        draw_text(c, 216, 198, g_toast, 12, 1, COL_AMBER, 1);
     }
 }
 
@@ -1457,6 +1505,15 @@ static void cycle_tilt(void)
 {
     g_tilt_idx = (uint8_t)((g_tilt_idx + 1u) % 3u);
     g_d3_peak_valid = false;
+}
+
+static void cycle_rf(void)
+{
+    g_rf_idx = (uint8_t)((g_rf_idx + 1u) % 3u);
+    g_cache_valid = false;
+    g_d3_peak_valid = false;
+    static const char *const msg[] = { "RF LOW", "RF MID", "RF HIGH" };
+    set_toast(msg[g_rf_idx], hb_millis());
 }
 
 static void cycle_filter(void)
@@ -1531,22 +1588,22 @@ static void handle_touch(int x, int y, bool *exit_app)
         return;
     }
 
-    if (in_rect(x, y, 292, 74, 66, 20)) {
+    if (in_rect(x, y, 432, 65, 48, 45)) {
         cycle_span();
         return;
     }
-    if (in_rect(x, y, 366, 74, 54, 20)) {
+    if (in_rect(x, y, 432, 119, 48, 44)) {
         cycle_tilt();
         return;
     }
-    if (in_rect(x, y, 426, 74, 50, 20)) {
+    if (in_rect(x, y, 432, 168, 48, 38)) {
         g_hold = !g_hold;
         return;
     }
 
-    for (int i = 0; i < 5; ++i) {
-        int bx = 8 + i * 94;
-        if (!in_rect(x, y, bx, 228, 88, 42))
+    for (int i = 0; i < 6; ++i) {
+        int bx = 10 + i * 77;
+        if (!in_rect(x, y, bx, 224, 72, 43))
             continue;
         switch (i) {
         case 0: g_overlay = OV_BAND; break;
@@ -1556,7 +1613,8 @@ static void handle_touch(int x, int y, bool *exit_app)
             g_use_3d = !g_use_3d;
             g_d3_peak_valid = false;
             break;
-        case 4: g_overlay = OV_MENU; break;
+        case 4: cycle_rf(); break;
+        case 5: g_overlay = OV_MENU; break;
         default: break;
         }
         return;

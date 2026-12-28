@@ -21,8 +21,16 @@ python3 sdk/tools/build_app.py -o build/SPECTRUM.BIN app-spectrum/main.c
 - `BAND`：打开波段列表并切换频率。
 - `MODE`：打开模式列表并切换 LSB/USB/CW/CW-R/RTTY/RTTY-R/AM/FM。
 - `FILTER`：循环切换 FIL1 / FIL2 / FIL3。
+- `RF`：循环切换 3D 频谱显示灵敏度（低 / 中 / 高），只影响显示增益，不改电台射频增益。
 - `MENU`：打开包含 HOLD、RESET VIEW、CLOSE、EXIT 的菜单。
 - 机身 `EXIT`：关闭插件并恢复进入前的 Band Scope 开关状态和跨度。
+
+## 界面布局
+
+- 顶部信息栏：收发状态、模式、波段、主频率、VFO、S 表和 AGC 状态。
+- 中间左侧 432×166：3D 频谱或 2D 瀑布。
+- 右侧竖栏：SPAN、TILT、HOLD 状态与触摸控制。
+- 底部按钮栏：BAND、MODE、FILTER、3D、RF、MENU。
 
 ## 数据来源
 
@@ -42,7 +50,7 @@ Band Scope，不写 Flash、不改固件。
 - 3D 直接按 RGB565 原生像素绘制，不再额外插值或缩放网格线。
 - 背景包含 5 条纵深地板线、按 1/2/5 整数频率步进生成的参考线、左右透视边线、后墙和侧墙
   分层刻度，以及红色 VFO 中心线和通带色带。
-- 2D 模式复用同一份高采样历史，直接绘制 456×120 瀑布，不使用色块放大。
+- 2D 模式复用同一份高采样历史并显示到 432×166 区域，不使用低分辨率色块放大。
 
 ## 致谢
 
