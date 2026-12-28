@@ -93,7 +93,7 @@ static const struct {
 };
 
 static const uint32_t g_span_steps[] = {
-    5000u, 10000u, 25000u, 50000u, 100000u, 250000u
+    500u, 1000u, 2500u, 5000u, 10000u, 25000u, 50000u, 100000u, 250000u
 };
 
 static const uint8_t g_tilt_deg[] = { 30u, 38u, 48u };
@@ -129,6 +129,7 @@ static uint8_t g_tilt_idx = 1u;
 static uint8_t g_rf_idx = 1u;
 static uint32_t g_span_hz = 25000u;
 static uint32_t g_orig_span_hz = 25000u;
+static uint32_t g_last_hw_half = 25000u;
 static bool g_orig_scope_on;
 static uint8_t g_filter = 1u;
 static uint32_t g_last_scan_ms;
@@ -1412,9 +1413,13 @@ static void draw_main_ui(hb_canvas *c)
     uint32_t hz = current_frequency();
     uint32_t half = g_span_hz;
     uint32_t center = SCOPE_UI_CENTER ? SCOPE_UI_CENTER : hz;
-    if (SCOPE_UI_HALF && !g_overlay &&
-        (int32_t)(g_span_set_until - hb_millis()) <= 0)
-        g_span_hz = SCOPE_UI_HALF;
+    uint32_t stock_half = SCOPE_UI_HALF;
+    if (stock_half >= 500u && !g_overlay &&
+        (int32_t)(g_span_set_until - hb_millis()) <= 0 &&
+        stock_half != g_last_hw_half) {
+        g_last_hw_half = stock_half;
+        g_span_hz = stock_half < 500u ? 500u : stock_half;
+    }
     half = g_span_hz;
     uint32_t low = center > half ? center - half : 0u;
     uint32_t high = center + half;
@@ -1526,7 +1531,11 @@ static void set_span_index(int idx)
     g_span_hz = next;
     g_span_set_until = hb_millis() + 1500u;
     g_d3_peak_valid = false;
-    civ_scope_span(g_span_hz);
+    uint32_t hw_half = g_span_hz < 5000u ? 5000u : g_span_hz;
+    if (hw_half != g_last_hw_half) {
+        g_last_hw_half = hw_half;
+        civ_scope_span(hw_half);
+    }
 }
 
 static void cycle_span(void)
@@ -1680,8 +1689,9 @@ int main(void)
     build_palette();
     g_orig_scope_on = SCOPE_CTRL_ON != 0;
     uint32_t hs = SCOPE_CTRL_HALF;
-    g_orig_span_hz = (hs >= 1000u && hs <= 500000u) ? hs : 25000u;
-    g_span_hz = g_orig_span_hz < 5000u ? 5000u : g_orig_span_hz;
+    g_orig_span_hz = (hs >= 500u && hs <= 500000u) ? hs : 25000u;
+    g_span_hz = g_orig_span_hz < 500u ? 500u : g_orig_span_hz;
+    g_last_hw_half = g_orig_span_hz;
 
     bool exit_prev = false;
     hb_touch prev_touch = { 0 };
@@ -1705,8 +1715,11 @@ int main(void)
         if (!SCOPE_CTRL_ON && g_scope_retries < 12u &&
             (int32_t)(now - g_scope_retry_at) >= 0) {
             civ_scope_on(1);
-            if (g_span_hz != g_orig_span_hz)
-                civ_scope_span(g_span_hz);
+            uint32_t hw_half = g_span_hz < 5000u ? 5000u : g_span_hz;
+            if (hw_half != g_last_hw_half) {
+                g_last_hw_half = hw_half;
+                civ_scope_span(hw_half);
+            }
             g_scope_retries++;
             g_scope_retry_at = now + 400u;
         }
@@ -1753,7 +1766,7 @@ int main(void)
         hb_yield();
     }
 
-    if (g_span_hz != g_orig_span_hz)
+    if (g_span_hz != g_orig_span_hz || g_last_hw_half != g_orig_span_hz)
         civ_scope_span(g_orig_span_hz);
     if (!g_orig_scope_on)
         civ_scope_on(0);
