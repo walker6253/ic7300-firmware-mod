@@ -14,7 +14,8 @@ python3 sdk/tools/build_app.py -o build/SPECTRUM.BIN app-spectrum/main.c
 
 ## 操作
 
-- `SPAN`：触摸切换 Band Scope 半跨度（2.5k / 5k / 10k / 25k / 50k / 100k / 250k）。
+- `SPAN`：触摸切换 Band Scope 半跨度（5k / 10k / 25k / 50k / 100k / 250k），最小 5k。
+- 机身 `MULTI` 旋钮：顺时针增大 SPAN，逆时针减小 SPAN；到达 5k 后不再继续减小。
 - `TILT`：触摸切换 3D 视角（30° / 38° / 48°）。
 - `HOLD`：触摸冻结/恢复频谱历史。
 - `3D`：切换 3D 曲面与 2D 瀑布。
@@ -24,6 +25,9 @@ python3 sdk/tools/build_app.py -o build/SPECTRUM.BIN app-spectrum/main.c
 - `RF`：循环切换 3D 频谱显示灵敏度（低 / 中 / 高），只影响显示增益，不改电台射频增益。
 - `MENU`：打开包含 HOLD、RESET VIEW、CLOSE、EXIT 的菜单。
 - 机身 `EXIT`：关闭插件并恢复进入前的 Band Scope 开关状态和跨度。
+
+`MULTI` 旋转通过当前插件进程内的临时调用钩子读取，不写 Flash、不改固件；退出插件时
+恢复原指令。
 
 ## 界面布局
 

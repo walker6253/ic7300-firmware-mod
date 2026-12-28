@@ -34,6 +34,9 @@
 #define VFO_STATE_BASE        0x203deaacu
 #define VFO_SELECT_ADDR       0x203902d6u
 #define FW_TX_ADDR            0x203902d4u
+#define FW_MULTI_CALL_SITE    0x20052f24u
+#define FW_MULTI_ORIGINAL     0x20018ed0u
+#define FW_MULTI_COUNTER      0x1du
 
 #define WF_W                  456
 #define WF_H                  140
@@ -90,7 +93,7 @@ static const struct {
 };
 
 static const uint32_t g_span_steps[] = {
-    2500u, 5000u, 10000u, 25000u, 50000u, 100000u, 250000u
+    5000u, 10000u, 25000u, 50000u, 100000u, 250000u
 };
 
 static const uint8_t g_tilt_deg[] = { 30u, 38u, 48u };
@@ -135,6 +138,11 @@ static uint32_t g_span_set_until;
 static uint8_t g_scope_retries;
 static char g_toast[24];
 static uint32_t g_toast_until;
+static uint8_t g_multi_seen;
+static uint32_t g_multi_orig_insn;
+static volatile int g_multi_capture;
+static volatile int g_multi_patched;
+static volatile int g_multi_pending;
 volatile uint32_t g_frames;
 
 /* ---- small text helpers ------------------------------------------------------------- */
@@ -416,6 +424,56 @@ static void current_mode(uint8_t *mode, uint8_t *data)
         (const volatile uint8_t *)(VFO_STATE_BASE + 8u + selected_vfo() * 8u);
     *mode = p[0];
     *data = p[1] & 1u;
+}
+
+static void __attribute__((used, noinline)) spectrum_multi_hook(void)
+{
+    volatile uint8_t *r = fw_fp_regs;
+    uint8_t current = r[FW_MULTI_COUNTER];
+    if (!g_multi_capture) {
+        FW_FN(FW_MULTI_ORIGINAL, void, (void))();
+        return;
+    }
+    int delta = (int8_t)(uint8_t)(current - g_multi_seen);
+    g_multi_seen = current;
+    fw_fp_latched[FW_MULTI_COUNTER] = current;
+    g_multi_pending += delta;
+}
+
+static void sync_instruction_line(uint32_t addr)
+{
+    uint32_t line = addr & ~31u;
+    __asm__ volatile("mcr p15, 0, %0, c7, c10, 1" :: "r"(line) : "memory");
+    __asm__ volatile("mcr p15, 0, %0, c7, c5, 1" :: "r"(line) : "memory");
+    __asm__ volatile("dsb\n\tisb" ::: "memory");
+}
+
+static void multi_hook_install(void)
+{
+    volatile uint32_t *site = (volatile uint32_t *)FW_MULTI_CALL_SITE;
+    g_multi_orig_insn = *site;
+    if ((g_multi_orig_insn & 0xff000000u) != 0xeb000000u)
+        return;
+    int32_t diff = (int32_t)((uint32_t)&spectrum_multi_hook -
+                             (FW_MULTI_CALL_SITE + 8u));
+    if (diff < -(1 << 25) || diff >= (1 << 25))
+        return;
+    *site = 0xeb000000u | (((uint32_t)(diff >> 2)) & 0x00ffffffu);
+    sync_instruction_line(FW_MULTI_CALL_SITE);
+    g_multi_patched = 1;
+    g_multi_seen = fw_fp_regs[FW_MULTI_COUNTER];
+    fw_fp_latched[FW_MULTI_COUNTER] = g_multi_seen;
+    g_multi_capture = 1;
+}
+
+static void multi_hook_restore(void)
+{
+    g_multi_capture = 0;
+    if (!g_multi_patched)
+        return;
+    *(volatile uint32_t *)FW_MULTI_CALL_SITE = g_multi_orig_insn;
+    sync_instruction_line(FW_MULTI_CALL_SITE);
+    g_multi_patched = 0;
 }
 
 /* ---- CI-V (same stock live-state path used by the existing apps) -------------------- */
@@ -1452,20 +1510,41 @@ static void draw_overlay(hb_canvas *c)
 
 /* ---- actions ------------------------------------------------------------------------ */
 
-static void cycle_span(void)
+static int span_index(void)
 {
     int n = (int)(sizeof g_span_steps / sizeof g_span_steps[0]);
-    int idx = 0;
-    for (int i = 0; i < n; ++i)
-        if (g_span_steps[i] >= g_span_hz) {
-            idx = i;
-            break;
-        }
-    idx = (idx + 1) % n;
-    g_span_hz = g_span_steps[idx];
+    for (int i = 0; i < n; ++i) {
+        if (g_span_steps[i] >= g_span_hz)
+            return i;
+    }
+    return n - 1;
+}
+
+static void set_span_index(int idx)
+{
+    int n = (int)(sizeof g_span_steps / sizeof g_span_steps[0]);
+    if (idx < 0) idx = 0;
+    if (idx >= n) idx = n - 1;
+    uint32_t next = g_span_steps[idx];
+    if (next == g_span_hz)
+        return;
+    g_span_hz = next;
     g_span_set_until = hb_millis() + 1500u;
     g_d3_peak_valid = false;
     civ_scope_span(g_span_hz);
+}
+
+static void cycle_span(void)
+{
+    int n = (int)(sizeof g_span_steps / sizeof g_span_steps[0]);
+    set_span_index((span_index() + 1) % n);
+}
+
+static void adjust_span_steps(int delta)
+{
+    if (delta > 20) delta = 20;
+    if (delta < -20) delta = -20;
+    set_span_index(span_index() + delta);
 }
 
 static void cycle_tilt(void)
@@ -1601,12 +1680,13 @@ int main(void)
         return 0;
     fw_operating_mode_change_dispatch(0);
     hb_input_set_grab(1);
+    multi_hook_install();
 
     build_palette();
     g_orig_scope_on = SCOPE_CTRL_ON != 0;
     uint32_t hs = SCOPE_CTRL_HALF;
     g_orig_span_hz = (hs >= 1000u && hs <= 500000u) ? hs : 25000u;
-    g_span_hz = g_orig_span_hz;
+    g_span_hz = g_orig_span_hz < 5000u ? 5000u : g_orig_span_hz;
 
     bool exit_prev = false;
     hb_touch prev_touch = { 0 };
@@ -1630,6 +1710,8 @@ int main(void)
         if (!SCOPE_CTRL_ON && g_scope_retries < 12u &&
             (int32_t)(now - g_scope_retry_at) >= 0) {
             civ_scope_on(1);
+            if (g_span_hz != g_orig_span_hz)
+                civ_scope_span(g_span_hz);
             g_scope_retries++;
             g_scope_retry_at = now + 400u;
         }
@@ -1638,6 +1720,14 @@ int main(void)
             read_scope();
             g_last_scan_ms = now;
         }
+
+        int multi_delta;
+        __asm__ volatile("cpsid i" ::: "memory");
+        multi_delta = g_multi_pending;
+        g_multi_pending = 0;
+        __asm__ volatile("cpsie i" ::: "memory");
+        if (multi_delta && g_overlay == OV_NONE)
+            adjust_span_steps(multi_delta);
 
         bool exit_now = hb_key_down(HB_KEY_EXIT);
         bool exit_edge = exit_now && !exit_prev;
@@ -1672,6 +1762,7 @@ int main(void)
         civ_scope_span(g_orig_span_hz);
     if (!g_orig_scope_on)
         civ_scope_on(0);
+    multi_hook_restore();
     hb_gfx_close();
     return 0;
 }
