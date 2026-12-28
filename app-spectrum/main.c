@@ -40,6 +40,7 @@
 #define D3_TRACES             33
 #define D3_STEP               3
 #define D3_BASE               0
+#define D3_EDGE_BASE          12
 #define D3_QUIET              (D3_BASE + 4)
 #define D3_RIBBON             3
 #define D3_X0                 0
@@ -580,11 +581,13 @@ static unsigned wf_row_age(unsigned age)
     return (unsigned)idx;
 }
 
-static inline int shape_height(int v, int floor, int base, int scale)
+static inline int shape_height(int v, int lo, int hi, int scale)
 {
-    if (v <= floor)
-        return floor > 0 ? v * base / floor : base;
-    int h = base + (((v - floor) * scale) >> 8);
+    if (v <= lo || hi <= lo)
+        return 0;
+    if (v < hi)
+        return ((v - lo) * D3_EDGE_BASE) / (hi - lo);
+    int h = D3_EDGE_BASE + (((v - hi) * scale) >> 8);
     return h > 255 ? 255 : h;
 }
 
@@ -607,9 +610,10 @@ static void shape_buffer(const uint8_t *raw, uint8_t *out)
             break;
         floor++;
     }
-    int cut_floor = floor + 10;
-    if (cut_floor > 255)
-        cut_floor = 255;
+    int lo_floor = floor + 4;
+    int hi_floor = floor + 12;
+    if (lo_floor > 255) lo_floor = 255;
+    if (hi_floor > 255) hi_floor = 255;
     int scale = g_rf_scales[g_rf_idx];
 
     for (int i = 0; i < WF_W; ++i) {
@@ -620,9 +624,9 @@ static void shape_buffer(const uint8_t *raw, uint8_t *out)
             if (p >= WF_W) p = WF_W - 1;
             sum += k[j + 3] * raw[p];
         }
-        int h = shape_height((sum + 32) >> 6, cut_floor, D3_BASE, scale);
-        if (raw[i] > cut_floor) {
-            int p = shape_height(raw[i], cut_floor, D3_BASE, scale);
+        int h = shape_height((sum + 32) >> 6, lo_floor, hi_floor, scale);
+        if (raw[i] > hi_floor) {
+            int p = shape_height(raw[i], lo_floor, hi_floor, scale);
             if (p > h)
                 h = p;
         }
@@ -905,14 +909,18 @@ static void draw_grid(d3_target *t, const d3_scene *sc)
     for (int k = 1; k <= 4; ++k) {
         int yb = foot_b - amp_back * k / 4;
         d3_line_fade(t, left_b, yb >> 8, right_b, yb >> 8,
-                     COL_WALL, d3_op((204 * fade_back) >> 8),
-                     d3_op((204 * fade_back) >> 8));
+                     COL_WALL, d3_op(108), d3_op(108));
     }
-    int corner_op = (230 * fade_back) >> 8;
+    int corner_op = d3_op(124);
     d3_line_fade(t, left_b, foot_b >> 8, left_b, top_b >> 8,
-                 COL_WALL, d3_op(corner_op), d3_op(corner_op));
+                 COL_WALL, corner_op, corner_op);
     d3_line_fade(t, right_b, foot_b >> 8, right_b, top_b >> 8,
-                 COL_WALL, d3_op(corner_op), d3_op(corner_op));
+                 COL_WALL, corner_op, corner_op);
+    for (int k = 1; k < 8; ++k) {
+        int x = left_b + (right_b - left_b) * k / 8;
+        d3_line_fade(t, x, foot_b >> 8, x, top_b >> 8,
+                     COL_GRID, d3_op(96), d3_op(96));
+    }
 }
 
 static void d3_trace(d3_target *t, const d3_scene *sc, const uint8_t *lv,
