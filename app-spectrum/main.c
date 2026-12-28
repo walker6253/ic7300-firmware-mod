@@ -943,7 +943,8 @@ static void d3_trace(d3_target *t, const d3_scene *sc, const uint8_t *lv,
                      int tq, int depth, int mesh, int16_t *horizon,
                      int32_t *front_q8)
 {
-    int s = d3_s_at(sc, tq);
+    /* Spectra move straight back along time; only the grid uses perspective. */
+    int s = 256;
     int foot_q8 = d3_foot_at(sc, tq);
     int amp_s_q8 = (sc->amp_q8 * s) >> 8;
     int foot_px = foot_q8 >> 8;
