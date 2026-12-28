@@ -52,7 +52,7 @@
 #define D3_H                  166
 #define D3_SS                 1
 #define D3_SH                 (D3_H * D3_SS)
-#define D3_TINT               180
+#define D3_TINT               255
 #define SCAN_STEP_MS          32u
 #define DRAW_STEP_MS          60u
 
@@ -619,7 +619,7 @@ static void build_palette(void)
     for (int d = 0; d < 8; ++d) {
         int tq = d * 256 / 7;
         int fog = 256 - (tq * 150) / 256;
-        int fill_bright = (fog * 3) / 4;
+        int fill_bright = fog;
         for (int i = 0; i < 256; ++i) {
             g_pal_ridge[d][i] = dim565(light565(g_ramp[i]), (unsigned)fog);
             g_pal_fill[d][i] = blend565(
@@ -974,11 +974,6 @@ static void draw_grid(d3_target *t, const d3_scene *sc)
                  COL_WALL, corner_op, corner_op);
     d3_line_fade(t, right_b, foot_b >> 8, right_b, top_b >> 8,
                  COL_WALL, corner_op, corner_op);
-    for (int k = 1; k < 8; ++k) {
-        int x = left_b + (right_b - left_b) * k / 8;
-        d3_line_fade(t, x, foot_b >> 8, x, top_b >> 8,
-                     COL_GRID, d3_op(96), d3_op(96));
-    }
 }
 
 static void d3_trace(d3_target *t, const d3_scene *sc, const uint8_t *lv,
