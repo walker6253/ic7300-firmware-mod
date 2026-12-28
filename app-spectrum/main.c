@@ -37,9 +37,9 @@
 
 #define WF_W                  456
 #define WF_H                  140
-#define D3_TRACES             32
-#define D3_STEP               4
-#define D3_BASE               24
+#define D3_TRACES             128
+#define D3_STEP               1
+#define D3_BASE               0
 #define D3_SCALE              440
 #define D3_QUIET              (D3_BASE + 4)
 #define D3_RIBBON             3
@@ -59,9 +59,9 @@
 #define COL_CYAN              HB_RGB(34, 211, 238)
 #define COL_AMBER             HB_RGB(245, 180, 60)
 #define COL_RED               HB_RGB(205, 72, 72)
-#define COL_GRID              HB_RGB(32, 48, 64)
-#define COL_WALL              HB_RGB(20, 31, 45)
-#define COL_GRID_EDGE         HB_RGB(45, 66, 84)
+#define COL_GRID              HB_RGB(44, 60, 78)
+#define COL_WALL              HB_RGB(26, 38, 53)
+#define COL_GRID_EDGE         HB_RGB(58, 80, 102)
 #define COL_BTN               HB_RGB(7, 10, 13)
 #define COL_BTN_EDGE          HB_RGB(63, 70, 77)
 #define COL_PANEL             HB_RGB(8, 12, 16)
@@ -494,9 +494,9 @@ static int civ_scope_span(uint32_t half_hz)
 /* ---- spectrum pipeline -------------------------------------------------------------- */
 
 /* The 3D scene follows the perspective-trace approach used by OpenX6X00's
- * waterfall: shaped rows, a sparse noise mesh, depth-scaled traces and a
- * per-column horizon so traces in front cover those behind them. The code
- * below is an independent RGB565 implementation for the IC-7300 SDK. */
+ * waterfall: shaped rows, floor-cut traces, depth scaling and a per-column
+ * horizon so traces in front cover those behind them. The code below is an
+ * independent RGB565 implementation for the IC-7300 SDK. */
 
 static inline hb_color dim565(hb_color c, unsigned a)
 {
@@ -776,30 +776,31 @@ static void draw_grid(hb_canvas *c, const d3_scene *sc)
         int left = d3_project_x(sc, 0, s);
         int right = d3_project_x(sc, D3_W - 1, s);
         int fade = 256 - (204 * tq >> 8);
-        int op = ((k == 0 ? 220 : 130) * fade) >> 8;
+        int op = ((k == 0 ? 230 : 155) * fade) >> 8;
         d3_line_fade(c, left, foot, right, foot,
                      k == 0 ? COL_GRID_EDGE : COL_GRID, op, op);
     }
 
     int foot_f_px = foot_f >> 8;
     int foot_b_px = foot_b >> 8;
-    d3_line_fade(c, 0, foot_f_px, left_b, foot_b_px, COL_GRID, 190, 38);
+    d3_line_fade(c, 0, foot_f_px, left_b, foot_b_px, COL_GRID, 210, 42);
     d3_line_fade(c, D3_W - 1, foot_f_px, right_b, foot_b_px,
-                 COL_GRID, 190, 38);
-    for (int k = 1; k <= 3; ++k) {
-        int x = D3_W * k / 4;
+                 COL_GRID, 210, 42);
+    for (int k = 1; k <= 7; ++k) {
+        int x = D3_W * k / 8;
         int xb = d3_project_x(sc, x, s_back);
-        d3_line_fade(c, x, foot_f_px, xb, foot_b_px, COL_GRID, 145, 24);
+        d3_line_fade(c, x, foot_f_px, xb, foot_b_px,
+                     COL_GRID, (k & 1) ? 130 : 95, 24);
     }
 
     for (int k = 1; k <= 4; ++k) {
         int yb = foot_b - amp_back * k / 4;
         int yf = foot_f - sc->amp_q8 * k / 4;
         d3_line_fade(c, left_b, yb >> 8, right_b, yb >> 8,
-                     COL_WALL, 110, 110);
-        d3_line_fade(c, 0, yf >> 8, left_b, yb >> 8, COL_WALL, 75, 20);
+                     COL_WALL, 130, 130);
+        d3_line_fade(c, 0, yf >> 8, left_b, yb >> 8, COL_WALL, 85, 22);
         d3_line_fade(c, D3_W - 1, yf >> 8, right_b, yb >> 8,
-                     COL_WALL, 75, 20);
+                     COL_WALL, 85, 22);
     }
     d3_line_fade(c, left_b, foot_b >> 8, left_b, top_b >> 8,
                  COL_GRID_EDGE, 130, 38);
