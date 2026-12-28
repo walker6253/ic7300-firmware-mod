@@ -28,6 +28,7 @@
 
 #define HB_ABI_VERSION      4u      /* v4: audio_hook; v3: 1 MB region, framebuffers moved, heap */
 #define HB_APP_MAGIC        0x31304248u     /* "HB01" */
+#define HB_RUNTIME_EXIT_REQUEST 1u  /* runtime exposes hb_exit_requested() for clean switches */
 
 /* The homebrew RAM map (v3). 0x20600000-0x207fffff is ordinary cached, executable RAM that
  * the firmware never uses: its own RAM ends with the mode stacks at 0x205dcf60, and a marker
@@ -68,6 +69,13 @@ struct hb_loader_api {
     volatile uint32_t input_grab;       /* app-owned: nonzero = firmware ignores touch/keys */
     /* app-owned (v4): called from the tick ISR with each 36-sample 48 kHz RX-audio block */
     void (*volatile audio_hook)(const int16_t *samples, uint32_t n);
+    /* loader-owned (v4, appended): set when MENU > MODS asks the resident app to leave so the
+     * picker can open and load another APP.BIN. A cooperative app polls hb_exit_requested()
+     * and returns from main() through its normal cleanup path. Older APP.BINs ignore it. */
+    volatile uint32_t exit_request;
+    /* app-owned (v4, appended): runtime capabilities. Lets a new loader avoid arming a switch
+     * on an older APP.BIN whose runtime ignores exit_request. */
+    volatile uint32_t runtime_flags;
 };
 
 typedef void (*hb_app_entry_fn)(struct hb_loader_api *api);

@@ -1000,6 +1000,8 @@ int main(void)
 
     uint32_t last_draw = 0;
     for (;;) {
+        if (hb_exit_requested())
+            break;
         g_gaps = hb_audio_gaps();
         g_overruns = hb_audio_overruns();
         int16_t in[240];

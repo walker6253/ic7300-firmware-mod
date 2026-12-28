@@ -22,6 +22,10 @@ int main(void);
 /* Give the firmware one UI loop pass, then continue. */
 void hb_yield(void);
 
+/* True after the user opens MODS while this app is still resident. Return from main() via the
+ * normal cleanup path so the loader can open the app picker and switch to another APP.BIN. */
+bool hb_exit_requested(void);
+
 /* Yield until done(arg) returns true (checked once per UI loop pass). */
 void hb_wait_until(bool (*done)(void *arg), void *arg);
 

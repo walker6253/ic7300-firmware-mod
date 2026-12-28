@@ -33,6 +33,8 @@ static void app_trampoline(void)
     g_api->audio_hook = 0;              /* before anything else goes away (it runs in an ISR) */
     if (hb__cleanup)
         hb__cleanup();
+    g_api->exit_request = 0;
+    g_api->runtime_flags = 0;
     g_app_done = true;
     hb_coro_switch(&g_app, &g_host);    /* never resumed */
     for (;;) {}
@@ -70,11 +72,18 @@ void hb_yield(void)
     hb_wait_until(0, 0);
 }
 
+bool hb_exit_requested(void)
+{
+    return g_api && g_api->exit_request != 0;
+}
+
 void hb_runtime_start(struct hb_loader_api *api)
 {
     if (api->abi_version < HB_ABI_VERSION || api->fw_build != HB_FW_143)
         return;
     g_api = api;
+    g_api->exit_request = 0;
+    g_api->runtime_flags = HB_RUNTIME_EXIT_REQUEST;
 
     /* Initial frame for hb_coro_switch's pop {r4-r12, lr}: zeros, then lr = trampoline. */
     uint32_t *sp = (uint32_t *)((uintptr_t)__hb_stack_top - 10 * sizeof(uint32_t));

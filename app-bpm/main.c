@@ -1108,6 +1108,8 @@ int main(void)
     uint32_t last_draw = 0;
 
     for (;;) {
+        if (hb_exit_requested())
+            break;
         int16_t audio[256];
         int n = hb_audio_read(audio, 256);
         if (n > 0) {

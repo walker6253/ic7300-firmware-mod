@@ -52,6 +52,9 @@ int main(void)
   call (`ui_message_box()`, `hb_wait_until()`, `hb_yield()`) switches back to the firmware, which
   carries on normally, and resumes your code on a later UI loop pass. The radio keeps working while
   your app is up. Don't busy-wait: a loop that never yields freezes the UI.
+- Poll `hb_exit_requested()` in the app loop and return from `main()` through normal cleanup when
+  it becomes true. This lets the user reopen MODS while the app is running and switch to another
+  APP.BIN without force-unloading hooks or leaving the radio in TX/graphics state.
 - The image (code, data, bss, stack) may be up to 1 MB, plus a 448 KB heap. It lives in RAM the
   firmware never uses.
 - When `main()` returns, the runtime puts everything back: the screen, input, the audio tap.
@@ -62,7 +65,7 @@ int main(void)
 
 | Header | What it gives you |
 |---|---|
-| `hb/app.h` | `main()` conventions, `hb_yield()`, `hb_wait_until()`, `ui_message_box()` (firmware popup, up to 6 lines + OK) |
+| `hb/app.h` | `main()` conventions, `hb_yield()`, `hb_exit_requested()`, `hb_wait_until()`, `ui_message_box()` (firmware popup, up to 6 lines + OK) |
 | `hb/gfx.h` | A full-screen 480×272 RGB565 double-buffered canvas over the radio's UI: `hb_gfx_open/present/close`, `hb_clear`, `hb_fill_rect`, `hb_line`, `hb_fill_triangle`, `hb_text` (built-in 5×7 font, any integer scale) |
 | `hb/input.h` | Touch in screen pixels (`hb_touch_read`), front-panel keys (`hb_key_down`), a ms clock |
 | `hb/heap.h` | `hb_malloc` / `hb_calloc` / `hb_realloc` / `hb_free` |

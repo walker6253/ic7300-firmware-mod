@@ -79,6 +79,12 @@ A row tap calls `hb_app_row_action`. It reads the tapped row from the list curso
 (`*(u16*)0x20390222`, absolute across pages; tested on pages 2 and 3), then loads and runs
 `C:\homebrew\<name>` with the checks below.
 
+If MODS is tapped while an app is still resident, the loader sets `api->exit_request`. A runtime
+advertising `HB_RUNTIME_EXIT_REQUEST` returns from `main()` through the app's normal cleanup
+(TX off, hooks restored, graphics/audio released), and the loader opens the picker on the next
+idle pass. This is how a second visit to MODS switches directly to another app. Older APP.BINs
+do not advertise the flag and keep the previous "app already resident" no-op behaviour.
+
 ## ABI v4 (`sdk/include/hb/abi.h`)
 
 - **Memory map.** Everything is inside `0x20600000`–`0x207fffff`, cached and executable RAM
@@ -100,9 +106,11 @@ A row tap calls `hb_app_row_action`. It reads the tapped row from the list curso
   refuses the file unless the magic and version match, `entry` is word-aligned inside the bytes
   actually read, and `image_end` lies within the region.
 - After cache maintenance, the loader calls `entry(&api)` from the menu tap, on the UI thread.
-  `api` is `{abi_version, fw_build = 0x0142, idle_hook, input_grab, audio_hook}`. While the app leaves
-  `idle_hook` set, the loader calls it once per `main_idle_loop` pass and won't load another
-  app. While `input_grab` is set, the firmware's touch/key handling is skipped (below).
+  `api` is `{abi_version, fw_build = 0x0143, idle_hook, input_grab, audio_hook, exit_request,
+  runtime_flags}`. While the app leaves `idle_hook` set, the loader calls it once per
+  `main_idle_loop` pass. While `input_grab` is set, the firmware's touch/key handling is skipped
+  (below). The trailing `exit_request`/`runtime_flags` fields are appended to v4: old apps ignore
+  them, while new apps poll `hb_exit_requested()` so MENU > MODS can switch apps cleanly.
 - v1 → v2 (2026-09-25) added `input_grab`. v2 → v3 (same day) grew the region from 128 KB to
   1 MB, moved the framebuffers from `0x20640000`/`0x20680000` and added the heap. v3 → v4
   (same day) added `audio_hook` (the RX-audio tap, patch 4); the loader clears it along
@@ -126,7 +134,8 @@ UI thread:
    action, so the firmware carries on normally.
 3. Each loop pass, `hb_idle()` checks the condition and, once it holds, switches back into the
    app, which continues right after its blocking call.
-4. When `main()` returns, the runtime clears `idle_hook`; the app is gone.
+4. When `main()` returns, the runtime clears `idle_hook`, `exit_request` and `runtime_flags`; the
+   app is gone.
 
 Every firmware call an app makes therefore happens on the UI thread, as with the stock code.
 There are no cross-task races, no new RTOS task, and no open ASID question

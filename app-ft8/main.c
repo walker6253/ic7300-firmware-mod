@@ -5240,6 +5240,8 @@ int main(void)
     uint32_t last_draw = 0;
 
     for (;;) {
+        if (hb_exit_requested())
+            break;
         int n = hb_audio_read(g_rx_buf, (int)(sizeof(g_rx_buf) / sizeof(g_rx_buf[0])));
         if (n > 0 && g_capture_active) {
             int finish_early = 0;

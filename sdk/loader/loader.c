@@ -58,6 +58,7 @@ static struct hb_loader_api g_api = {
 
 static uint32_t g_scratch[9];           /* the open RPCs' 36-byte scratch argument */
 static bool g_mods_menu_touch;
+static bool g_switch_pending;
 
 /* Built by sdk/loader/build.py from sdk/loader/mods_icon.py. */
 extern const unsigned char hb_mods_icon[];
@@ -280,8 +281,18 @@ static void picker_restore(void)
 
 void hb_menu_action(void)
 {
-    if (g_api.idle_hook || g_picker_active)
+    if (g_picker_active)
         return;
+    if (g_api.idle_hook) {
+        /* A cooperative resident app exits through its own cleanup path; hb_idle_hook opens the
+         * picker on the pass where idle_hook clears. Legacy APP.BINs do not advertise the flag
+         * and keep the old "app already resident" no-op behaviour. */
+        if (!(g_api.runtime_flags & HB_RUNTIME_EXIT_REQUEST))
+            return;
+        g_switch_pending = true;
+        g_api.exit_request = 1;
+        return;
+    }
 
     scan_apps();
     int rows = g_app_count;
@@ -300,6 +311,8 @@ void hb_menu_action(void)
     g_stock.title_jp = d->title_jp;
     g_stock.saved_cursor = fw_saved_cursor(PICKER_CATEGORY);
 
+    g_api.exit_request = 0;
+    g_switch_pending = false;
     cat->list = g_rows;
     cat->count = (uint32_t)rows;
     d->title_en = g_title;
@@ -321,6 +334,11 @@ void hb_idle_hook(void)
     else {
         g_api.input_grab = 0;           /* no app, no grab -- whatever the app left behind */
         g_api.audio_hook = 0;
+    }
+    if (g_switch_pending && !g_api.idle_hook) {
+        g_switch_pending = false;
+        g_api.exit_request = 0;
+        hb_menu_action();
     }
 }
 
