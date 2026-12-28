@@ -2,8 +2,9 @@
  *
  * Independent SD-card app (BPM.BIN).  It occupies the lower panel, listens to
  * the station's 100/125 Hz time-code subcarrier in the AM-demodulated receiver
- * audio, and writes the decoded UTC time through the stock 1.43 RTC path.
- * Frequency/mode changes are sent through the stock CI-V dispatcher only.
+ * audio, converts the decoded UTC time to the configured local timezone, and
+ * writes that local time through the stock 1.43 RTC path.  Frequency/mode
+ * changes are sent through the stock CI-V dispatcher only.
  */
 #include <stdbool.h>
 #include <stdint.h>
@@ -691,16 +692,20 @@ static unsigned sunday1_weekday(unsigned year, unsigned month, unsigned day)
             t[month - 1u] + day) % 7u + 1u;
 }
 
-static void apply_utc_time(const bpm_time_t *t)
+static void apply_received_time(const bpm_time_t *t)
 {
+    /* The radio's RTC is the operator's local clock.  Received BPM time is
+     * canonical UTC, so add the configured timezone exactly once here. */
+    bpm_time_t local = *t;
+    add_time_minutes(&local, g_tz_minutes);
     uint8_t bcd[7];
-    bcd[0] = bcd_pair(t->year % 100u);
-    bcd[1] = bcd_pair(t->month);
-    bcd[2] = bcd_pair(t->day);
-    bcd[3] = (uint8_t)sunday1_weekday(t->year, t->month, t->day);
-    bcd[4] = bcd_pair(t->hour);
-    bcd[5] = bcd_pair(t->minute);
-    bcd[6] = bcd_pair(t->second);
+    bcd[0] = bcd_pair(local.year % 100u);
+    bcd[1] = bcd_pair(local.month);
+    bcd[2] = bcd_pair(local.day);
+    bcd[3] = (uint8_t)sunday1_weekday(local.year, local.month, local.day);
+    bcd[4] = bcd_pair(local.hour);
+    bcd[5] = bcd_pair(local.minute);
+    bcd[6] = bcd_pair(local.second);
     fw_rtc_set_bcd(bcd, 0);
     g_last_time = *t;
     g_apply_count++;
@@ -746,7 +751,7 @@ static void begin_calibration(void)
         (uint32_t)(now - g_rx_anchor_ms) <= 300000u) {
         bpm_time_t now_time;
         if (received_now(&now_time)) {
-            apply_utc_time(&now_time);
+            apply_received_time(&now_time);
             g_calibrating = 0;
             g_cal_result = 2;
             g_cal_ok_until = now + 8000u;
@@ -799,7 +804,6 @@ static void format_rtc_line(char *out)
     now.hour = t[4];
     now.minute = t[5];
     now.second = t[6];
-    add_time_minutes(&now, g_tz_minutes);
     p = put_datetime(p, &now);
     *p = 0;
 }
@@ -1132,7 +1136,7 @@ int main(void)
                 resolve_coded_year(&coded);
                 latch_received_time(&coded, now, 4);
                 if (g_calibrating) {
-                    apply_utc_time(&coded);
+                    apply_received_time(&coded);
                     g_calibrating = 0;
                     g_cal_result = 2;
                     g_cal_ok_until = now + 8000u;
@@ -1145,7 +1149,7 @@ int main(void)
         if (bpm_decoder_take(&g_decoder, &decoded)) {
             latch_received_time(&decoded, now, 3);
             if (g_calibrating) {
-                apply_utc_time(&decoded);
+                apply_received_time(&decoded);
                 g_calibrating = 0;
                 g_cal_result = 2;
                 g_cal_ok_until = now + 8000u;
@@ -1156,9 +1160,13 @@ int main(void)
             bpm_time_t mark_time;
             if (g_rx_source < 3 &&
                 mark_time_now(mark_seconds, &mark_time)) {
+                /* 1 kHz marks are anchored to the RTC's local clock.  Store
+                 * them in the same UTC basis as decoded BPM frames so display
+                 * and RTC application add the timezone only once. */
+                add_time_minutes(&mark_time, -g_tz_minutes);
                 latch_received_time(&mark_time, now, 2);
                 if (g_calibrating) {
-                    apply_utc_time(&mark_time);
+                    apply_received_time(&mark_time);
                     g_calibrating = 0;
                     g_cal_result = 2;
                     g_cal_ok_until = now + 8000u;
@@ -1169,9 +1177,10 @@ int main(void)
             (g_calibrating || g_rx_source < 2) && bpm_tick_locked(&g_tick)) {
             bpm_time_t fast_time;
             if (fast_tick_time(now, &fast_time)) {
+                add_time_minutes(&fast_time, -g_tz_minutes);
                 latch_received_time(&fast_time, now, 1);
                 if (g_calibrating) {
-                    apply_utc_time(&fast_time);
+                    apply_received_time(&fast_time);
                     g_calibrating = 0;
                     g_cal_result = 2;
                     g_cal_ok_until = now + 8000u;
