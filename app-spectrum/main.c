@@ -37,8 +37,8 @@
 
 #define WF_W                  456
 #define WF_H                  140
-#define D3_TRACES             128
-#define D3_STEP               1
+#define D3_TRACES             32
+#define D3_STEP               3
 #define D3_BASE               0
 #define D3_SCALE              440
 #define D3_QUIET              (D3_BASE + 4)
@@ -49,7 +49,7 @@
 #define D3_H                  120
 #define D3_SS                 2
 #define D3_SH                 (D3_H * D3_SS)
-#define D3_TINT               225
+#define D3_TINT               180
 #define SCAN_STEP_MS          32u
 #define DRAW_STEP_MS          60u
 
@@ -61,9 +61,8 @@
 #define COL_CYAN              HB_RGB(34, 211, 238)
 #define COL_AMBER             HB_RGB(245, 180, 60)
 #define COL_RED               HB_RGB(205, 72, 72)
-#define COL_GRID              HB_RGB(44, 60, 78)
-#define COL_WALL              HB_RGB(26, 38, 53)
-#define COL_GRID_EDGE         HB_RGB(58, 80, 102)
+#define COL_GRID              HB_RGB(44, 56, 72)
+#define COL_WALL              HB_RGB(34, 44, 58)
 #define COL_BTN               HB_RGB(7, 10, 13)
 #define COL_BTN_EDGE          HB_RGB(63, 70, 77)
 #define COL_PANEL             HB_RGB(8, 12, 16)
@@ -107,8 +106,13 @@ static hb_color g_pal_ridge[8][256];
 static hb_color g_pal_noise[8];
 
 static uint8_t g_wf[WF_H][WF_W];
+static uint8_t g_view_wf[WF_H][WF_W];
 static uint8_t g_wf_lv[WF_H][WF_W];
-static uint8_t g_wf_floor[WF_H];
+static uint32_t g_wf_center[WF_H];
+static uint32_t g_wf_half[WF_H];
+static uint32_t g_cache_center;
+static uint32_t g_cache_half;
+static bool g_cache_valid;
 static unsigned g_wf_head;
 static int32_t g_d3_peak[W];
 static bool g_d3_peak_valid;
@@ -555,10 +559,9 @@ static void build_palette(void)
     for (int d = 0; d < 8; ++d) {
         int tq = d * 256 / 7;
         int fog = 256 - (tq * 150) / 256;
-        int fill_bright = (fog * 15) / 16;
+        int fill_bright = (fog * 3) / 4;
         for (int i = 0; i < 256; ++i) {
-            hb_color ridge = blend565(g_ramp[i], light565(g_ramp[i]), 96);
-            g_pal_ridge[d][i] = dim565(ridge, (unsigned)fog);
+            g_pal_ridge[d][i] = dim565(light565(g_ramp[i]), (unsigned)fog);
             g_pal_fill[d][i] = blend565(
                 COL_PANEL, dim565(g_ramp[i], (unsigned)fill_bright), D3_TINT);
         }
@@ -586,11 +589,10 @@ static inline int shape_height(int v, int floor, int base, int scale)
 
 /* Seven-tap smoothing keeps the noise floor calm while a narrow CW carrier is
  * restored from its raw sample, so one-pixel signals stay tall. */
-static void shape_row(unsigned row)
+static void shape_buffer(const uint8_t *raw, uint8_t *out)
 {
     static const uint8_t k[7] = { 1, 6, 15, 20, 15, 6, 1 };
     uint16_t hist[256] = { 0 };
-    const uint8_t *raw = g_wf[row];
 
     for (int i = 0; i < WF_W; ++i)
         hist[raw[i]]++;
@@ -603,9 +605,7 @@ static void shape_row(unsigned row)
             break;
         floor++;
     }
-    g_wf_floor[row] = (uint8_t)floor;
 
-    uint8_t *out = g_wf_lv[row];
     for (int i = 0; i < WF_W; ++i) {
         int sum = 0;
         for (int j = -3; j <= 3; ++j) {
@@ -624,10 +624,84 @@ static void shape_row(unsigned row)
     }
 }
 
+/* Re-map one captured row from its centre/span to the currently displayed
+ * frequency axis. This keeps old rows aligned while tuning or changing span. */
+static void map_row_to_view(unsigned row, uint32_t view_center,
+                            uint32_t view_half, uint8_t *out)
+{
+    uint32_t row_half = g_wf_half[row];
+    uint32_t row_center = g_wf_center[row];
+    if (!row_half) {
+        for (int x = 0; x < WF_W; ++x)
+            out[x] = 0;
+        return;
+    }
+    if (view_center == row_center && view_half == row_half) {
+        for (int x = 0; x < WF_W; ++x)
+            out[x] = g_wf[row][x];
+        return;
+    }
+
+    int64_t row_lo = (int64_t)row_center - row_half;
+    int64_t row_hi = (int64_t)row_center + row_half;
+    int64_t view_lo = (int64_t)view_center - view_half;
+    int64_t view_hi = (int64_t)view_center + view_half;
+    if (row_hi <= view_lo || row_lo >= view_hi || !view_half) {
+        for (int x = 0; x < WF_W; ++x)
+            out[x] = 0;
+        return;
+    }
+
+    int64_t base_q8 = (view_lo - row_lo) * (WF_W - 1) * 256 /
+                      ((int64_t)row_half * 2);
+    int64_t step_q8 = (int64_t)view_half * 256 / row_half;
+    const int64_t last_q8 = (WF_W - 1) << 8;
+
+    for (int x = 0; x < WF_W; ++x) {
+        int64_t pos_q8 = base_q8 + x * step_q8;
+        if (pos_q8 < 0 || pos_q8 > last_q8) {
+            out[x] = 0;
+            continue;
+        }
+        int i0 = (int)(pos_q8 >> 8);
+        int frac = (int)(pos_q8 & 255);
+        int i1 = i0 < WF_W - 1 ? i0 + 1 : i0;
+        unsigned a = g_wf[row][i0];
+        unsigned b = g_wf[row][i1];
+        out[x] = (uint8_t)((a * (unsigned)(256 - frac) +
+                            b * (unsigned)frac + 128u) >> 8);
+    }
+}
+
+static void ensure_view_cache(uint32_t center, uint32_t half)
+{
+    if (!half)
+        half = 1;
+    if (g_cache_valid && g_cache_center == center && g_cache_half == half)
+        return;
+
+    for (int r = 0; r < WF_H; ++r) {
+        map_row_to_view((unsigned)r, center, half, g_view_wf[r]);
+        shape_buffer(g_view_wf[r], g_wf_lv[r]);
+    }
+    g_cache_center = center;
+    g_cache_half = half;
+    g_cache_valid = true;
+}
+
 static void read_scope(void)
 {
     if (g_hold)
         return;
+    uint32_t cap_half = SCOPE_UI_HALF;
+    if (cap_half < 1000u || cap_half > 500000u)
+        cap_half = SCOPE_CTRL_HALF;
+    if (cap_half < 1000u || cap_half > 500000u)
+        cap_half = g_span_hz;
+    uint32_t cap_center = SCOPE_UI_CENTER;
+    if (cap_center < 100000u || cap_center > 100000000u)
+        cap_center = current_frequency();
+
     const volatile uint8_t *p = (const volatile uint8_t *)SCOPE_WAVE_ADDR;
     uint8_t *dst = g_wf[g_wf_head];
     for (int x = 0; x < WF_W; ++x) {
@@ -643,7 +717,16 @@ static void read_scope(void)
         if (v > 160u) v = 160u;
         dst[x] = (uint8_t)v;
     }
-    shape_row(g_wf_head);
+    g_wf_center[g_wf_head] = cap_center;
+    g_wf_half[g_wf_head] = cap_half;
+    if (g_cache_valid && g_cache_center == cap_center &&
+        g_cache_half == cap_half) {
+        for (int x = 0; x < WF_W; ++x)
+            g_view_wf[g_wf_head][x] = dst[x];
+        shape_buffer(g_view_wf[g_wf_head], g_wf_lv[g_wf_head]);
+    } else {
+        g_cache_valid = false;
+    }
     g_wf_head++;
     if (g_wf_head >= WF_H)
         g_wf_head = 0;
@@ -651,7 +734,7 @@ static void read_scope(void)
 
 static int wf_peak(void)
 {
-    const uint8_t *p = g_wf[wf_row_age(0)];
+    const uint8_t *p = g_view_wf[wf_row_age(0)];
     int peak = 0;
     for (int i = 0; i < WF_W; ++i)
         if ((int)p[i] > peak) peak = p[i];
@@ -668,7 +751,7 @@ typedef struct {
 
 static inline int tilt_level(void)
 {
-    return g_tilt_idx == 0 ? 3 : (g_tilt_idx == 1 ? 6 : 9);
+    return g_tilt_idx == 0 ? 2 : (g_tilt_idx == 1 ? 5 : 8);
 }
 
 static void scene_init(d3_scene *sc)
@@ -764,7 +847,46 @@ static void d3_join(d3_target *t, int x, int ya_q8, int yb_q8,
     }
 }
 
-static void draw_grid(d3_target *t, const d3_scene *sc)
+static int freq_grid_refs(uint32_t center, uint32_t half, int *xs)
+{
+    static const int mult[3] = { 1, 2, 5 };
+    int64_t left = (int64_t)center - half;
+    int64_t span = (int64_t)half * 2;
+    int64_t step = 0;
+    for (int64_t dec = 1000; !step; dec *= 10) {
+        for (int i = 0; i < 3; ++i) {
+            if (dec * mult[i] * 7 >= span) {
+                step = dec * mult[i];
+                break;
+            }
+        }
+    }
+
+    int edge_gap = D3_W * 100 / 800;
+    int n = 0;
+    for (int64_t f = (left / step + 1) * step;
+         f < left + span && n < 8; f += step) {
+        int x = (int)((f - left) * D3_W / span);
+        if (x < edge_gap || x > D3_W - edge_gap)
+            continue;
+        xs[n++] = x;
+    }
+    return n;
+}
+
+static inline int d3_fade(int tq)
+{
+    return 256 - (204 * tq >> 8);
+}
+
+static inline int d3_op(int op)
+{
+    op *= D3_SS;
+    return op > 255 ? 255 : op;
+}
+
+static void draw_grid(d3_target *t, const d3_scene *sc,
+                      const int *refs, int n_refs)
 {
     int foot_f = d3_foot_at(sc, 0);
     int s_back = sc->shrink_q8;
@@ -773,6 +895,7 @@ static void draw_grid(d3_target *t, const d3_scene *sc)
     int right_b = d3_project_x(sc, D3_W - 1, s_back);
     int amp_back = (sc->amp_q8 * s_back) >> 8;
     int top_b = foot_b - amp_back;
+    int fade_back = d3_fade(256);
 
     for (int k = 0; k <= 4; ++k) {
         int tq = k * 64;
@@ -780,37 +903,40 @@ static void draw_grid(d3_target *t, const d3_scene *sc)
         int foot = d3_foot_at(sc, tq) >> 8;
         int left = d3_project_x(sc, 0, s);
         int right = d3_project_x(sc, D3_W - 1, s);
-        int fade = 256 - (204 * tq >> 8);
-        int op = ((k == 0 ? 230 : 155) * fade) >> 8;
+        int op = ((k == 0 ? 230 : 153) * d3_fade(tq)) >> 8;
         d3_line_fade(t, left, foot, right, foot,
-                     k == 0 ? COL_GRID_EDGE : COL_GRID, op, op);
+                     COL_GRID, d3_op(op), d3_op(op));
     }
 
     int foot_f_px = foot_f >> 8;
     int foot_b_px = foot_b >> 8;
-    d3_line_fade(t, 0, foot_f_px, left_b, foot_b_px, COL_GRID, 210, 42);
+    d3_line_fade(t, 0, foot_f_px, left_b, foot_b_px,
+                 COL_GRID, d3_op(204), d3_op((204 * fade_back) >> 8));
     d3_line_fade(t, D3_W - 1, foot_f_px, right_b, foot_b_px,
-                 COL_GRID, 210, 42);
-    for (int k = 1; k <= 7; ++k) {
-        int x = D3_W * k / 8;
+                 COL_GRID, d3_op(204), d3_op((204 * fade_back) >> 8));
+    for (int i = 0; i < n_refs; ++i) {
+        int x = refs[i];
         int xb = d3_project_x(sc, x, s_back);
         d3_line_fade(t, x, foot_f_px, xb, foot_b_px,
-                     COL_GRID, (k & 1) ? 130 : 95, 24);
+                     COL_GRID, d3_op(178), d3_op((178 * fade_back) >> 8));
     }
 
     for (int k = 1; k <= 4; ++k) {
         int yb = foot_b - amp_back * k / 4;
         int yf = foot_f - sc->amp_q8 * k / 4;
         d3_line_fade(t, left_b, yb >> 8, right_b, yb >> 8,
-                     COL_WALL, 130, 130);
-        d3_line_fade(t, 0, yf >> 8, left_b, yb >> 8, COL_WALL, 85, 22);
+                     COL_WALL, d3_op((204 * fade_back) >> 8),
+                     d3_op((204 * fade_back) >> 8));
+        d3_line_fade(t, 0, yf >> 8, left_b, yb >> 8,
+                     COL_WALL, d3_op(128), d3_op((128 * fade_back) >> 8));
         d3_line_fade(t, D3_W - 1, yf >> 8, right_b, yb >> 8,
-                     COL_WALL, 85, 22);
+                     COL_WALL, d3_op(128), d3_op((128 * fade_back) >> 8));
     }
+    int corner_op = (230 * fade_back) >> 8;
     d3_line_fade(t, left_b, foot_b >> 8, left_b, top_b >> 8,
-                 COL_GRID_EDGE, 130, 38);
+                 COL_WALL, d3_op(corner_op), d3_op(corner_op));
     d3_line_fade(t, right_b, foot_b >> 8, right_b, top_b >> 8,
-                 COL_GRID_EDGE, 130, 38);
+                 COL_WALL, d3_op(corner_op), d3_op(corner_op));
 }
 
 static void d3_trace(d3_target *t, const d3_scene *sc, const uint8_t *lv,
@@ -1005,7 +1131,7 @@ static inline hb_color average565(hb_color a, hb_color b)
     return (hb_color)((r << 11) | (g << 5) | bl);
 }
 
-static void draw_surface_3d(hb_canvas *c)
+static void draw_surface_3d(hb_canvas *c, uint32_t center, uint32_t half)
 {
     d3_target target = { &g_d3_ss[0][0], D3_SH };
     hb_color *clear = target.pixels;
@@ -1014,7 +1140,9 @@ static void draw_surface_3d(hb_canvas *c)
 
     d3_scene sc;
     scene_init(&sc);
-    draw_grid(&target, &sc);
+    int refs[8];
+    int n_refs = freq_grid_refs(center, half, refs);
+    draw_grid(&target, &sc, refs, n_refs);
 
     int16_t horizon[D3_W];
     int32_t front_q8[D3_W];
@@ -1048,7 +1176,7 @@ static void draw_surface_2d(hb_canvas *c)
     const int x0 = D3_X0, y0 = D3_Y0, ph = D3_H;
     for (int yy = 0; yy < ph; ++yy) {
         unsigned age = (unsigned)(yy * (WF_H - 1)) / (ph - 1);
-        const uint8_t *src = g_wf[wf_row_age(age)];
+        const uint8_t *src = g_view_wf[wf_row_age(age)];
         hb_color *dst = c->pixels + (y0 + yy) * c->stride + x0;
         for (int x = 0; x < WF_W; ++x) {
             unsigned idx = ((unsigned)src[x] * 255u + 80u) / 160u;
@@ -1056,6 +1184,51 @@ static void draw_surface_2d(hb_canvas *c)
             dst[x] = g_ramp[idx];
         }
     }
+}
+
+static int passband_width_hz(void)
+{
+    uint8_t mode, data;
+    current_mode(&mode, &data);
+    (void)data;
+    switch ((mode & 0xf0u) >> 4) {
+    case 0x0:
+    case 0x1:
+        return g_filter == 1 ? 2400 : (g_filter == 2 ? 1800 : 3000);
+    case 0x2:
+    case 0x3:
+        return g_filter == 1 ? 500 : (g_filter == 2 ? 300 : 1200);
+    case 0x4:
+    case 0x5:
+        return g_filter == 1 ? 500 : (g_filter == 2 ? 300 : 1200);
+    case 0x6:
+        return 9000;
+    case 0x7:
+        return 15000;
+    default:
+        return 2400;
+    }
+}
+
+static void draw_vfo_overlay(hb_canvas *c, uint32_t half)
+{
+    const hb_color vfo = HB_RGB(255, 32, 32);
+    int band = passband_width_hz();
+    int bw = (int)((int64_t)band * D3_W / ((int64_t)half * 2));
+    if (bw < 1)
+        bw = 1;
+    int cx = D3_X0 + D3_W / 2;
+    int x1 = cx - bw / 2;
+    int x2 = x1 + bw;
+    if (x1 < D3_X0) x1 = D3_X0;
+    if (x2 > D3_X0 + D3_W) x2 = D3_X0 + D3_W;
+
+    for (int y = D3_Y0; y < D3_Y0 + D3_H; ++y) {
+        hb_color *row = c->pixels + y * c->stride;
+        for (int x = x1; x < x2; ++x)
+            row[x] = blend565(row[x], vfo, 51);
+    }
+    hb_fill_rect(c, cx, D3_Y0, 2, D3_H, vfo);
 }
 
 /* ---- UI ----------------------------------------------------------------------------- */
@@ -1162,16 +1335,18 @@ static void draw_main_ui(hb_canvas *c)
     uint32_t low = center > half ? center - half : 0u;
     uint32_t high = center + half;
 
+    ensure_view_cache(center, half);
     int peak = wf_peak();
 
     draw_top_bar(c, peak);
 
     if (g_use_3d) {
-        draw_surface_3d(c);
+        draw_surface_3d(c, center, half);
     } else {
         hb_fill_rect(c, D3_X0, D3_Y0, D3_W, D3_H, HB_RGB(1, 4, 8));
         draw_surface_2d(c);
     }
+    draw_vfo_overlay(c, half);
 
     draw_scope_status(c);
 
@@ -1400,11 +1575,14 @@ int main(void)
     bool exit_prev = false;
     hb_touch prev_touch = { 0 };
     uint32_t now = hb_millis();
-    for (int r = 0; r < WF_H; ++r)
+    uint32_t init_center = SCOPE_UI_CENTER ? SCOPE_UI_CENTER : current_frequency();
+    for (int r = 0; r < WF_H; ++r) {
         for (int x = 0; x < WF_W; ++x)
             g_wf[r][x] = (uint8_t)(16u + ((r * 5u + x * 3u) & 3u));
-    for (int r = 0; r < WF_H; ++r)
-        shape_row((unsigned)r);
+        g_wf_center[r] = init_center;
+        g_wf_half[r] = g_span_hz;
+    }
+    ensure_view_cache(init_center, g_span_hz);
     g_last_draw_ms = now;
     g_last_scan_ms = now;
 
