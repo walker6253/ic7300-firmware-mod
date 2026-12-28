@@ -2,7 +2,7 @@
 """Generate the native-resolution frequency glyph table for SPECTRUM.BIN.
 
 Usage:
-    python gen_freq_font.py FONT.ttf freq_font.h [SIZE]
+    python gen_freq_font.py FONT.ttf freq_font.h [SIZE] [TRACKING] [SQUARE_DOT]
 """
 from __future__ import annotations
 
@@ -18,17 +18,28 @@ def main() -> None:
     font_path = Path(sys.argv[1])
     out_path = Path(sys.argv[2])
     size = int(sys.argv[3]) if len(sys.argv) > 3 else 46
+    tracking = int(sys.argv[4]) if len(sys.argv) > 4 else 0
+    square_dot = int(sys.argv[5]) != 0 if len(sys.argv) > 5 else False
 
     font = ImageFont.truetype(str(font_path), size)
     chars = "0123456789."
     glyphs = []
     blob = bytearray()
     for ch in chars:
-        adv = int(round(font.getlength(ch)))
-        x0, y0, x1, y1 = font.getbbox(ch, anchor="ls")
-        w, h = x1 - x0, y1 - y0
-        mask = Image.new("L", (w, h), 0)
-        ImageDraw.Draw(mask).text((-x0, -y0), ch, font=font, fill=255, anchor="ls")
+        if ch == "." and square_dot:
+            side = max(2, int(round(size * 0.12)))
+            x0, y0 = 0, -side
+            w = h = side
+            adv = side + tracking
+            mask = Image.new("L", (w, h), 255)
+        else:
+            adv = int(round(font.getlength(ch))) + tracking
+            x0, y0, x1, y1 = font.getbbox(ch, anchor="ls")
+            w, h = x1 - x0, y1 - y0
+            mask = Image.new("L", (w, h), 0)
+            ImageDraw.Draw(mask).text(
+                (-x0, -y0), ch, font=font, fill=255, anchor="ls"
+            )
         at = len(blob)
         blob.extend(mask.tobytes())
         glyphs.append((adv, w, h, x0, y0, at))

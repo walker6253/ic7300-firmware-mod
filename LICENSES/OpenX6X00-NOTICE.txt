@@ -1,0 +1,22 @@
+OpenX6X00 palette data notice
+=============================
+
+Upstream project:
+    https://github.com/Guru-RF/OpenX6X00
+
+SPDX-License-Identifier: LGPL-2.1-or-later
+
+The classic and Gauss waterfall palette tables in
+app-spectrum/spectrum_palettes.inc retain the upstream copyright notice:
+
+    Copyright (c) 2022-2023 Belousov Oleg aka R1CBU
+
+Those palette tables are distributed under the GNU Lesser General Public
+License, version 2.1 or (at your option) any later version. The complete
+license text is available from:
+
+    https://www.gnu.org/licenses/old-licenses/lgpl-2.1.html
+
+The remaining SPECTRUM rendering code in app-spectrum/main.c is an
+independent RGB565 implementation for the IC-7300 v1.43 SDK and is covered
+by this repository's MIT License unless otherwise stated.

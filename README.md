@@ -1,15 +1,17 @@
-# IC-7300 1.43 Homebrew：CW、FT8/FT4 与 BPM/WWV 授时
+# IC-7300 1.43 Homebrew：CW、FT8/FT4、BPM/WWV 与 SPECTRUM
 
 [![CI](https://github.com/walker6253/ic7300-cw-143/actions/workflows/ci.yml/badge.svg)](https://github.com/walker6253/ic7300-cw-143/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-面向 IC-7300 v1.43 的非官方 SD 卡应用集合，包含三个互相独立的程序：
+面向 IC-7300 v1.43 的非官方 SD 卡应用集合，包含四个互相独立的程序：
 
 - `CW.BIN`：实时 CW 解码、速度/滤波/显示设置与下半屏波形界面。
 - `FT8.BIN`：FT8/FT4 解码、发射、自动通联、发送列表、ADIF 日志和 SD 卡配置文件。
 - `BPM.BIN`：中国 BPM / 美国 WWV 短波授时解码与电台本地时钟校准。
+- `SPECTRUM.BIN`：全屏 3D/2D 射频频谱、完整频段计划条、运行状态面板和发射仪表 HUD。
 
-应用保留 IC-7300 上半屏的原厂频率界面，只接管下半屏和对应按钮。本项目独立开发，
+CW、FT8/FT4、BPM/WWV 保留 IC-7300 上半屏的原厂频率界面，只接管下半屏和对应按钮；
+SPECTRUM 在运行时接管全屏，退出后恢复原界面和 Band Scope 状态。本项目独立开发，
 与 Icom Inc. 无关联。
 
 > [!WARNING]
@@ -164,6 +166,29 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
 - 点击 `RESTORE`、机身 `EXIT` 或界面 `EXIT` 会恢复进入前的频率、模式和 DATA 状态；
   只通过原厂 CI-V 和 RTC 接口改变运行状态，不写 Flash 或固件。
 
+### 3D 射频频谱（SPECTRUM）
+
+- `SPECTRUM.BIN` 是独立全屏插件，不修改原厂固件、loader 或 CW/FT8/BPM 插件。
+- 读取 1.43 原厂 Band Scope 的 475 点实时扫描，保存 456×140 原始历史并绘制
+  3D 透视频谱或 2D 瀑布；软件跨度覆盖 `0.5 kHz–500 kHz`，支持 `MULTI` 缩放和
+  `PWR` 功率调节模式。
+- 频段计划条覆盖 IC-7300 整个接收范围：业余段显示 `CW / DIG / SSB / BCN`，
+  LW/MW 与国际短波广播显示 `BCST`，27 MHz CB 显示 `CB`，其它频率使用 `GEN`
+  通用底带，不再出现空白计划条。
+- 频率跨入新的计划区段或切换到另一个业余频段时自动跟随模式：SSB 进入 CW 专用段
+  切为 CW，进入 SSB/全模式段按频率使用 LSB 或 USB（10 MHz 以下 LSB、以上 USB）。
+  手动和自动切换都会同步默认滤波器：`CW/CW-R → FIL3`、`LSB/USB → FIL2`、
+  `AM/FM → FIL1`；RTTY 保留用户选择。
+- 顶部模式、频率、`FIL1/2/3`、`VFO A/B`、本地时钟和 S 表都由插件重绘；状态牌直接
+  显示并控制 `TUNER / NB / NR / NOTCH / AGC / P.AMP1/2 / ATT / COMP / BK-IN / VOX`，
+  同时绑定机身对应按键。全屏 `MENU` 管理频谱参数，`FUNCTION` 管理常用快捷开关，
+  支持中英文界面。
+- 发射时支持居中 HUD 或右上角紧凑面板，显示 `PWR / SWR / ALC` 连续平面进度条；
+  `COMP` 在顶部状态牌原位显示为背景进度条。居中 HUD 的标题、标签列、进度条和数值列
+  均按面板中轴对称并在每行内垂直居中。
+- 机身 `EXIT` 先关闭插件菜单/弹窗或功率调节，再退出插件，并恢复进入前的 Band Scope
+  开关状态和跨度。
+
 ### SD 卡配置文件
 
 程序启动时读取 `\mods\FT8.CFG`；文件不存在时自动生成默认模板。模板同时保存在
@@ -259,6 +284,19 @@ loader 在 IC-7300 v1.43 原厂固件中加入少量钩子和菜单数据补丁�
 - 进入应用时记录原 VFO 频率和模式；频率、AM 模式与退出恢复全部通过 1.43 原厂
   CI-V 分发器和 VFO 状态完成。
 
+### SPECTRUM 信号链与状态绑定
+
+- **频谱采集**：插件通过原厂 CI-V 临时打开/调整 Band Scope，读取 475 点扫描结果；
+  每行历史同时记录当时的中心频率和跨度，频率或缩放改变后按新坐标轴重映射，
+  避免旧轨迹错位。
+- **3D 绘制**：历史行先做平滑和底噪分离，再按 33 条深度轨迹进行透视缩放、逐列遮挡、
+  峰值保持和 RGB565 渐变填充；时间轴只向前推进，背景采用连续透视网格。
+- **频段与模式**：计划表由业余段、广播段、CB 段和通用接收底带组成；跨段或跨业余
+  频段时计算默认模式和滤波器，再通过 `06 mode filter` CI-V 命令同步到电台。
+- **状态与按键**：功率、模式、频率、天调、NB/NR/NOTCH/AGC/COMP/VOX/BK-IN 等使用
+  1.43 原厂 CI-V 或 RAM 状态；P.AMP/ATT、V/M、A/B 和系统命令调用原厂切换入口。
+  `MULTI` 使用进程内临时调用钩子读取，正常退出时恢复原指令，不写 Flash。
+
 ## 构建
 
 ### 环境
@@ -285,16 +323,18 @@ python3 sdk/tools/build_ft8.py -o build/FT8.BIN
 python3 sdk/tools/build_app.py -o build/BPM.BIN \
   app-bpm/main.c app-bpm/bpm_decode.c app-bpm/bpm_coded.c \
   app-bpm/bpm_cn_assets.c
+python3 sdk/tools/build_app.py -o build/SPECTRUM.BIN app-spectrum/main.c
 ```
 
-CI 会自动编译 `CW.BIN`、`FT8.BIN` 和 `BPM.BIN`；原厂固件和生成物不会进入 Git。
+CI 会自动编译 `CW.BIN`、`FT8.BIN`、`BPM.BIN` 和 `SPECTRUM.BIN`；原厂固件和
+生成物不会进入 Git。
 
 ### 安装到电台
 
 1. 备份 SD 卡、电台设置和原版 `7300_143.dat`。
 2. 将 `build/7300_143_L.dat` 放入 SD 卡 `IC-7300/`，通过
    `MENU > SET > SD Card > Firmware Update` 刷写一次。
-3. 将 `build/CW.BIN`、`build/FT8.BIN`、`build/BPM.BIN` 和
+3. 将 `build/CW.BIN`、`build/FT8.BIN`、`build/BPM.BIN`、`build/SPECTRUM.BIN` 和
    [`sdcard/mods/FT8.CFG`](sdcard/mods/FT8.CFG) 放入 SD 卡 `\mods\`。
 4. 以后更新应用只需替换对应 `.BIN`，不需要重刷 loader。插件可通过 `MENU` 第二页、
    `QUICK` 菜单或 `MENU > SET > SD Card` 中的 **MODS** 入口启动。
@@ -310,6 +350,7 @@ ic7300-cw-143/
 ├─ app/                       CW 解码应用
 ├─ app-ft8/                   FT8/FT4 解码、发射和完整界面
 ├─ app-bpm/                   BPM/WWV 授时解码与界面
+├─ app-spectrum/              3D/2D 频谱、计划条与发射 HUD
 ├─ sdk/                       1.43 适配的 loader、运行时、头文件与构建脚本
 ├─ third_party/               构建所需第三方源码
 ├─ tools/icom_fw/             固件容器解析与重打包工具
@@ -321,10 +362,11 @@ ic7300-cw-143/
 
 ## 验证
 
-- GitHub Actions：编译 CW、FT8/FT4 与 BPM/WWV 应用。
+- GitHub Actions：编译 CW、FT8/FT4、BPM/WWV 与 SPECTRUM 应用。
 - 模拟器：CW/FT8/FT4 解码、中英文界面、菜单、MULTI、发射音频、ALC 链路、
   自动/手动 QSO、发送列表、SD 配置、ADIF 日志和日志查询；BPM 高速时码（约 3 秒
-  完成）、BPM 1kPPS 后备、BPM/WWV 60 秒时码与自动切频/退出恢复。
+  完成）、BPM 1kPPS 后备、BPM/WWV 60 秒时码与自动切频/退出恢复；SPECTRUM 3D/2D
+  渲染、0.5k–500k 缩放、完整计划条、模式/FIL 联动、功能键绑定及发射 HUD 像素对齐。
 - 真机：CW 解码、FT8/FT4 接收与发射、USB-D 音频、ALC、功率输出、QSO 日志以及
   原厂菜单/频率/模式交互。
 
@@ -340,6 +382,8 @@ ic7300-cw-143/
 - CW `MANUAL` 速度模式尚未读取电台 KEY SPEED 设置，暂时等同 `AUTO`。
 - 真机发射前必须确认天线/假负载、频段、功率、驻波比和功放设置；建议先使用小功率
   和假负载验证。
+- `SPECTRUM` 的显示/配色/语言等菜单设置当前只在本次插件运行期间有效，每次重新进入
+  恢复默认值；频段计划跟随和 `FIL` 默认值仍会实时作用于电台。
 
 ## 许可证
 
@@ -357,7 +401,10 @@ ic7300-cw-143/
   模拟器、loader、homebrew SDK 与逆向资料。
 - [kgoba/ft8_lib](https://github.com/kgoba/ft8_lib)：FT8/FT4 编解码库。
 - [sq6emm/icap-sdk](https://github.com/sq6emm/icap-sdk)：FIR 重采样器与 ICAP SDK 参考。
+- [Guru-RF/OpenX6X00](https://github.com/Guru-RF/OpenX6X00)：3D 频谱轨迹、透视网格与
+  瀑布调色板参考（相关调色板数据保留 LGPL-2.1-or-later 声明）。
 - KISS FFT（BSD-3-Clause）。
 - Noto Sans SC、Fusion Pixel、Ark Pixel（SIL Open Font License 1.1）。
+- Barlow Condensed Bold（SIL Open Font License 1.1）。
 - flag-icons（MIT）。
 - DXCC 元数据（MIT）。

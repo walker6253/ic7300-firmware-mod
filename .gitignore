@@ -34,3 +34,6 @@ __pycache__/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Local reference checkout (not part of this repository)
+/OpenX6X00/

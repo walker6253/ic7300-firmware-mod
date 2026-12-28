@@ -22,6 +22,7 @@ build/7300_143_L.dat        ← 本地构建的 1.43 loader（刷一次）
 build/CW.BIN                ← 本地构建的 CW 解码应用
 build/FT8.BIN               ← 本地构建的 FT8/FT4 解码与发射应用
 build/BPM.BIN               ← 本地构建的 BPM/WWV 授时应用
+build/SPECTRUM.BIN          ← 本地构建的 3D/2D 频谱应用
 sdcard/mods/FT8.CFG         ← 仓库自带配置模板（可自行编辑）
 ```
 
@@ -47,6 +48,7 @@ SD 卡根目录/
     ├─ CW.BIN                ← 本地构建
     ├─ FT8.BIN               ← 本地构建
     ├─ BPM.BIN               ← 本地构建
+    ├─ SPECTRUM.BIN          ← 本地构建
     └─ FT8.CFG               ← 仓库模板
 ```
 
@@ -64,7 +66,7 @@ SD 卡根目录/
 
 > ⚠️ **这一版 loader 新增了 MODS 的三个菜单入口**，因此必须重新刷一次
 > `7300_143_L.dat`。刷过这一次之后，以后只更新 `CW.BIN`、`FT8.BIN`、`BPM.BIN`
-> 就不用再刷 loader。
+> 或 `SPECTRUM.BIN` 就不用再刷 loader。
 
 1. 电台**关机**，插 SD 卡，开机。
 2. MENU → SET → **SD Card** → **Firmware Update**。
@@ -120,6 +122,28 @@ SD 卡根目录/
 5. 点击 **恢复** 恢复进入前的频率、模式和 DATA 状态；直接按机身 **EXIT** 或点
    界面 **EXIT** 也会先恢复再退出。应用不修改 Flash 或固件。
 6. 以后更新 BPM 只需替换 SD 卡里的 `BPM.BIN`，不用再刷 loader。
+
+## 3D 射频频谱（SPECTRUM.BIN）
+
+`SPECTRUM.BIN` 与 CW、FT8/FT4、BPM 完全独立；它只读取电台实时状态并临时接管
+显示，不写 Flash、不改 loader，也不修改其它插件。
+
+1. 把本地构建的 `SPECTRUM.BIN` 放入 SD 卡 `\mods\`，在 **MODS → SPECTRUM** 打开。
+2. 频谱可切换 3D/2D，跨度支持 0.5 kHz 到 500 kHz；主界面旋转 **MULTI** 缩放，
+   底部快捷栏依次为 `SPAN / 3D / HOLD / TILT / RF / PWR`。点击 `PWR` 后旋转
+   **MULTI** 按 1 W 步进调节 1–100 W，退出 `PWR` 后恢复频谱缩放。
+3. 顶部显示模式、`FIL1/2/3`、VFO、频率、S 表与本地时间，下方状态牌显示并控制
+   `TUNER / NB / NR / NOTCH / AGC / P.AMP/ATT / COMP / BK-IN / VOX`。机身对应的
+   MENU、FUNCTION、NB、NR、NOTCH、P.AMP/ATT、VOX/BK-IN、TUNER、V/M、A/B 和
+   M-CH UP/DN 按键也可直接操作这些状态。
+4. 频谱上方计划条覆盖整个接收范围：业余段显示 `CW / DIG / SSB / BCN`，短波广播段
+   显示 `BCST`，27 MHz CB 显示 `CB`，其它频率显示 `GEN`。切换频段时自动调整模式和
+   滤波器：`CW/CW-R → FIL3`、`LSB/USB → FIL2`、`AM/FM → FIL1`。
+5. 电台发射时，默认在频谱上部显示居中的 `PWR / SWR / ALC` HUD；可在
+   **MENU → 系统 → 发射弹窗** 切换为频谱右上角紧凑面板。`COMP` 显示在顶部原位置。
+6. 按机身 **EXIT** 会先关闭当前菜单/弹窗或功率调节；再次按 **EXIT** 退出插件并恢复
+   进入前的 Band Scope 状态和跨度。
+7. 以后更新 SPECTRUM 只需替换 SD 卡里的 `SPECTRUM.BIN`，不用再刷 loader。
 
 ## FT8 / FT4 解码与发射（FT8.BIN）
 
