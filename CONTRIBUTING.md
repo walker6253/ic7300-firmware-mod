@@ -17,7 +17,7 @@ first.
 ## Build checks
 
 ```sh
-cd ic7300-cw-143
+cd ic7300-firmware-mod
 mkdir -p build
 python3 sdk/loader/build.py firmware/7300_143.dat build/hb_loader_143.dat
 python3 sdk/tools/build_app.py -o build/CW.BIN app/main.c app/resample/resample.c

@@ -1,6 +1,6 @@
 # IC-7300 1.43 Homebrew：CW、FT8/FT4、BPM/WWV 与 SPECTRUM
 
-[![CI](https://github.com/walker6253/ic7300-cw-143/actions/workflows/ci.yml/badge.svg)](https://github.com/walker6253/ic7300-cw-143/actions/workflows/ci.yml)
+[![CI](https://github.com/walker6253/ic7300-firmware-mod/actions/workflows/ci.yml/badge.svg)](https://github.com/walker6253/ic7300-firmware-mod/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
 面向 IC-7300 v1.43 的非官方 SD 卡应用集合，包含四个互相独立的程序：
@@ -311,8 +311,8 @@ loader 在 IC-7300 v1.43 原厂固件中加入少量钩子和菜单数据补丁�
 ### 构建 loader 和应用
 
 ```sh
-git clone https://github.com/walker6253/ic7300-cw-143.git
-cd ic7300-cw-143
+git clone https://github.com/walker6253/ic7300-firmware-mod.git
+cd ic7300-firmware-mod
 
 mkdir -p firmware build
 cp /path/to/7300_143.dat firmware/7300_143.dat
@@ -346,7 +346,7 @@ CI 会自动编译 `CW.BIN`、`FT8.BIN`、`BPM.BIN` 和 `SPECTRUM.BIN`；原厂�
 ## 项目结构
 
 ```text
-ic7300-cw-143/
+ic7300-firmware-mod/
 ├─ app/                       CW 解码应用
 ├─ app-ft8/                   FT8/FT4 解码、发射和完整界面
 ├─ app-bpm/                   BPM/WWV 授时解码与界面
