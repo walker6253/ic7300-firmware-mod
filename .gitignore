@@ -4,7 +4,7 @@
 # Build outputs and SD-card binaries
 /build/
 /sdcard/IC-7300/
-/sdcard/homebrew/*.BIN
+/sdcard/mods/*.BIN
 
 # Compiler/build intermediates
 *.o

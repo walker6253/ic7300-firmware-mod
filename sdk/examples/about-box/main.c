@@ -5,6 +5,6 @@
 int main(void)
 {
     ui_message_box("Homebrew SDK for the IC-7300");
-    ui_message_box("Apps live in \\homebrew\non the SD card.\nPick one from SD Card >\nHomebrew Apps.");
+    ui_message_box("Apps live in \\mods\non the SD card.\nPick one from SD Card >\nHomebrew Apps.");
     return 0;
 }

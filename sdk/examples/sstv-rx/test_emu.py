@@ -2,7 +2,7 @@
 r"""Emulator test for the SSTV receiver: loader ABI v4 audio hook + the app, end to end.
 
 Builds the loader firmware, a flash image, SSTV.BIN, the host decoder and an SD card holding
-\homebrew\SSTV.BIN. Then it boots the emulator, opens MENU > SET > SD Card > Homebrew Apps,
+\mods\SSTV.BIN. Then it boots the emulator, opens MENU > SET > SD Card > Homebrew Apps,
 starts SSTV and checks the audio hook is live. It plays an SSTV recording into the fake DSP's
 RX audio (DX_REC L, `qom-set /machine/ssif af-file`), waits for the app to finish the image,
 and compares the image in guest RAM with host_test's decode of the same file. Last, EXIT
@@ -53,8 +53,8 @@ def build(sample: Path) -> tuple[Path, Path, Path]:
     card = SCRATCH / "sdcard.img"
     sh(sys.executable, REPO / "qemu-machine/tools/build_sdcard.py", "-o", card, "--size-mb", "128",
        stdout=subprocess.DEVNULL)
-    sh("mmd", "-i", f"{card}@@1M", "::homebrew")
-    sh("mcopy", "-i", f"{card}@@1M", app, "::homebrew/")
+    sh("mmd", "-i", f"{card}@@1M", "::mods")
+    sh("mcopy", "-i", f"{card}@@1M", app, "::mods/")
     (HERE / "build").mkdir(exist_ok=True)
     host = HERE / "build/host_test"
     sh("cc", "-O2", "-Wall", "-o", host, HERE / "host_test.c", HERE / "sstv_core.c")

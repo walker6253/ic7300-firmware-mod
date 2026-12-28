@@ -7,7 +7,7 @@
 `build.py` takes a stock **1.43** container and produces `build/7300_143_L.dat`: the
 stock firmware plus `loader.c`, appended at `0x20600000` and wired in with loader patches. Install
 it once with SET > SD Card > Firmware Update. From then on, an app is just a `.BIN` file in
-`\homebrew\` on the SD card, built from C with `sdk/tools/build_app.py`. The **MODS** entry on
+`\mods\` on the SD card, built from C with `sdk/tools/build_app.py`. The **MODS** entry on
 MENU page 2, the QUICK menu, and SET > SD Card opens a list of them; tap one to run it.
 
 > **Hardware flashing is risky.** Before flashing, read the warning in the top-level
@@ -25,7 +25,7 @@ adds what a real app needs:
 | APP.BIN check | none, any bytes were executed | 16-byte header: magic `HB01`, ABI version, entry and RAM end, all bounds-checked |
 | App lifetime | one call, must return immediately | may run as long as it likes, via the idle tick |
 | Blocking calls | impossible (would freeze the UI) | `ui_message_box()`, `hb_wait_until()`, `hb_yield()` |
-| Which app | one fixed `C:\IC-7300\APP.BIN` | any `\homebrew\*.BIN`, picked from a list |
+| Which app | one fixed `C:\IC-7300\APP.BIN` | any `\mods\*.BIN`, picked from a list |
 | Relaunch while running | n/a | refused (no reload over resident code) |
 | Graphics / touch | none | full-screen overlay canvas + input grab (ABI v2) |
 
@@ -57,13 +57,13 @@ adds what a real app needs:
 
 Tapping MODS (`hb_menu_action`):
 
-1. **Lists `C:\homebrew`** with the firmware's own directory RPCs: opendir, readdir by position
+1. **Lists `C:\mods`** with the firmware's own directory RPCs: opendir, readdir by position
    cookie, closedir (ids 6/9/7; `sdk/api/filesystem.md`). It keeps regular files named
    `<1-8 chars>.BIN` (any case) whose size could hold a valid app, sorted alphabetically. It
    keeps the first 14 in that order. Directories, other extensions and empty files are skipped.
 2. **Fills one catalog record per app** in the reserved slots. Each gets the label (the name
    without `.BIN`) and the shared action `hb_app_row_action`. With no apps, a single
-   non-selectable "No apps in \homebrew" row is shown, using the stock placeholder query.
+   non-selectable "No apps in \mods" row is shown, using the stock placeholder query.
 3. **Borrows a stock list screen.** The firmware has no free list screen: every category
    `0x00`–`0x49` belongs to one, and both screen tables run straight into other data
    (`notes/ui-menu.md`, "Screens"). So the loader borrows **PLAYER SET** (screen `0x63`,
@@ -77,7 +77,7 @@ Tapping MODS (`hb_menu_action`):
 
 A row tap calls `hb_app_row_action`. It reads the tapped row from the list cursor
 (`*(u16*)0x20390222`, absolute across pages; tested on pages 2 and 3), then loads and runs
-`C:\homebrew\<name>` with the checks below.
+`C:\mods\<name>` with the checks below.
 
 If MODS is tapped while an app is still resident, the loader sets `api->exit_request`. A runtime
 advertising `HB_RUNTIME_EXIT_REQUEST` returns from `main()` through the app's normal cleanup
@@ -162,14 +162,14 @@ python3 sdk/tools/build_app.py --keep sdk/examples/hello-gui/build -o $D/HELLO.B
 python3 sdk/tools/build_app.py --keep sdk/examples/about-box/build -o $D/ABOUT.BIN sdk/examples/about-box/main.c
 emu/.venv/bin/python3 qemu-machine/tools/build_flash.py scratch/hb_loader_142.dat $D/flash.bin
 python3 qemu-machine/tools/build_sdcard.py -o $D/sdcard.img --size-mb 128
-mmd   -i $D/sdcard.img@@1M ::homebrew
+mmd   -i $D/sdcard.img@@1M ::mods
 python3 sdk/tools/build_app.py --keep sdk/examples/cube/build -o $D/CUBE.BIN sdk/examples/cube/main.c
 python3 sdk/tools/build_app.py --keep sdk/examples/minesweeper/build -o $D/MINES.BIN sdk/examples/minesweeper/main.c
-mcopy -i $D/sdcard.img@@1M $D/HELLO.BIN $D/ABOUT.BIN $D/CUBE.BIN $D/MINES.BIN ::homebrew/
+mcopy -i $D/sdcard.img@@1M $D/HELLO.BIN $D/ABOUT.BIN $D/CUBE.BIN $D/MINES.BIN ::mods/
 python3 sdk/tools/build_app.py --keep sdk/loader/test_apps/big/build -o $D/BIG.BIN sdk/loader/test_apps/big/main.c
 python3 -c "d=open('$D/BIG.BIN','rb').read(); open('$D/TOOBIG.BIN','wb').write(d+bytes(0x100001-len(d)))"
 python3 qemu-machine/tools/build_sdcard.py -o $D/sd_big.img --size-mb 128
-mmd -i $D/sd_big.img@@1M ::homebrew; mcopy -i $D/sd_big.img@@1M $D/BIG.BIN $D/TOOBIG.BIN ::homebrew/
+mmd -i $D/sd_big.img@@1M ::mods; mcopy -i $D/sd_big.img@@1M $D/BIG.BIN $D/TOOBIG.BIN ::mods/
 
 python3 sdk/loader/test_emu.py                                # scripted end-to-end test
 python3 qemu-machine/tools/run_gui.py --no-pwrk --icount off --flash $D/flash.bin --sd $D/sdcard.img
@@ -182,7 +182,7 @@ python3 qemu-machine/tools/run_gui.py --no-pwrk --icount off --flash $D/flash.bi
 | `ABOUT.BIN`, `CUBE.BIN`, `HELLO.BIN`, `MINES.BIN` | (default) | picker title and sorted rows; launch HELLO, ABOUT (two dialogs in a row), CUBE (overlay on, input grabbed, 30 frames/s, taps don't reach the picker underneath, tap toggles wireframe/filled, X exits and restores GR3), MINES (first dig lays 12 mines clear of it, hold/FLAG-mode flags, digging every safe cell wins, a mine loses and freezes, no tap reaches the picker, EXIT key quits without reaching the picker), HELLO again; each app's dialog text and callback, clean exit, stock dialog text restored; back → SD CARD with the borrowed screen's rows, title and saved cursor restored; picker reopens |
 | `BIG.BIN` (789 KB), `TOOBIG.BIN` (1 MB + 1) | `--big` | only BIG listed; its 768 KB blob arrives whole (markers at start, middle and end, checksum), and its heap checks pass: four 80 KB blocks in bounds and holding their data, an oversize request fails, freed neighbours coalesce, realloc moves and keeps the data, and the heap is whole again at the end ("BIG OK", 2.4 s from tap to dialog) |
 | `A01`–`A16.BIN`, written A09–A16 first | `--paging` | exactly A01–A14 listed (the cap keeps the alphabetically-first 14); page 2 row 2 launches the right app (A06 = about-box), page 3 row 3 too |
-| no `\homebrew` folder | `--expect-no-apps` | placeholder row only; tapping it does nothing |
+| no `\mods` folder | `--expect-no-apps` | placeholder row only; tapping it does nothing |
 | `README.TXT`, a directory `DIR.BIN`, a 0-byte `EMPTY.BIN` | `--expect-no-apps` | all skipped |
 | `SnakeGame.BIN`, `lower.bin` | `--expect-rows LOWER,SNAKEG~1` | short-name labels |
 | no card at all | `--sd none --expect-no-apps` | directory open fails cleanly → placeholder |

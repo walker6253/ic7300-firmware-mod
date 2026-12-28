@@ -125,11 +125,11 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
 ### 通联日志
 
 - 每次手动或自动 QSO 完整走到最终 `73` 后，向 SD 卡追加一条记录：
-  `\homebrew\<本台呼号><YYYYMMDD>.adi`
+  `\mods\<本台呼号><YYYYMMDD>.adi`
 - 每天一个文件，同日多条 QSO 追加到文件末尾；扩展名固定为小写 `.adi`。
 - 文件格式为 ADIF 3.1.0，包含 QSO 日期/时间、模式、频率、对方呼号、网格、本台网格、
   本台呼号、发送/接收报告等字段。
-- `LOG` 页面扫描 `\homebrew` 下的日文件并按时间合并，最新记录在最上方；支持中英文
+- `LOG` 页面扫描 `\mods` 下的日文件并按时间合并，最新记录在最上方；支持中英文
   表头和 `MULTI` 跨页。
 
 ### BPM / WWV 授时
@@ -166,8 +166,8 @@ FAILURE, OR OTHER LOSS ARISING FROM THE USE OR MISUSE OF THIS PROJECT.**
 
 ### SD 卡配置文件
 
-程序启动时读取 `\homebrew\FT8.CFG`；文件不存在时自动生成默认模板。模板同时保存在
-[`sdcard/homebrew/FT8.CFG`](sdcard/homebrew/FT8.CFG)。
+程序启动时读取 `\mods\FT8.CFG`；文件不存在时自动生成默认模板。模板同时保存在
+[`sdcard/mods/FT8.CFG`](sdcard/mods/FT8.CFG)。
 
 ```ini
 MY_CALL=N0CALL
@@ -209,7 +209,7 @@ loader 在 IC-7300 v1.43 原厂固件中加入少量钩子和菜单数据补丁�
 3. SSIF 音频接收中断：把 12 kHz 单声道音频送入 App 环形缓冲。
 4. `MENU` 第二页、`QUICK` 菜单和 `MENU > SET > SD Card` 各注册一个 **MODS** 入口。
 
-三个入口共用同一个插件列表，扫描 `\homebrew\*.BIN` 并加载应用。应用本体与 loader
+三个入口共用同一个插件列表，扫描 `\mods\*.BIN` 并加载应用。应用本体与 loader
 使用固定 ABI；本版菜单入口会改动 loader，因此需要重刷一次 `7300_143_L.dat`，
 之后更新插件仍只需覆盖 SD 卡上的 `.BIN`。
 
@@ -295,9 +295,11 @@ CI 会自动编译 `CW.BIN`、`FT8.BIN` 和 `BPM.BIN`；原厂固件和生成物
 2. 将 `build/7300_143_L.dat` 放入 SD 卡 `IC-7300/`，通过
    `MENU > SET > SD Card > Firmware Update` 刷写一次。
 3. 将 `build/CW.BIN`、`build/FT8.BIN`、`build/BPM.BIN` 和
-   [`sdcard/homebrew/FT8.CFG`](sdcard/homebrew/FT8.CFG) 放入 SD 卡 `\homebrew\`。
+   [`sdcard/mods/FT8.CFG`](sdcard/mods/FT8.CFG) 放入 SD 卡 `\mods\`。
 4. 以后更新应用只需替换对应 `.BIN`，不需要重刷 loader。插件可通过 `MENU` 第二页、
    `QUICK` 菜单或 `MENU > SET > SD Card` 中的 **MODS** 入口启动。
+   从旧版升级时，把 SD 卡上的 `homebrew` 文件夹整体改名为 `mods` 即可保留
+   原有 BIN、`FT8.CFG` 和 `.adi` 日志。
 
 完整步骤、安全注意事项和回退方法见 [INSTALL_真机.md](INSTALL_真机.md)。
 
@@ -311,7 +313,7 @@ ic7300-cw-143/
 ├─ sdk/                       1.43 适配的 loader、运行时、头文件与构建脚本
 ├─ third_party/               构建所需第三方源码
 ├─ tools/icom_fw/             固件容器解析与重打包工具
-├─ sdcard/homebrew/FT8.CFG    SD 卡配置模板
+├─ sdcard/mods/FT8.CFG        SD 卡配置模板
 ├─ LICENSES/                  第三方许可与声明
 ├─ README.md
 └─ INSTALL_真机.md

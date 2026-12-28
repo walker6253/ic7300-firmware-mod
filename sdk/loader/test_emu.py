@@ -5,7 +5,7 @@ MENU > SET > SD Card > MODS like a user would, and checks guest memory plus a
 screenshot at each step.
 
 Build the inputs first (see README.md "Build and test"), then:
-    python3 sdk/loader/test_emu.py                     # card with \homebrew\{ABOUT,CUBE,HELLO,MINES}.BIN
+    python3 sdk/loader/test_emu.py                     # card with \mods\{ABOUT,CUBE,HELLO,MINES}.BIN
     python3 sdk/loader/test_emu.py --sd EMPTY.img --expect-no-apps
 
 Exits non-zero on the first failed check. Screenshots land in --shots
@@ -276,15 +276,15 @@ def main() -> None:
     ap.add_argument("--flash", type=Path, default=SCRATCH / "flash.bin")
     ap.add_argument("--sd", default=str(SCRATCH / "sdcard.img"), help="card image, or 'none'")
     ap.add_argument("--expect-no-apps", action="store_true",
-                    help=r"the card has no \homebrew\*.BIN: expect the placeholder row")
+                    help=r"the card has no \mods\*.BIN: expect the placeholder row")
     ap.add_argument("--expect-rows", help="comma-separated labels the picker must show; "
                     "then only checks back/restore")
     ap.add_argument("--big", action="store_true",
-                    help=r"the card has \homebrew\BIG.BIN (sdk/loader/test_apps/big: a ~770 KB "
+                    help=r"the card has \mods\BIG.BIN (sdk/loader/test_apps/big: a ~770 KB "
                          r"image and a heap workout) and TOOBIG.BIN (0x100001 bytes): expect "
                          "only BIG listed, and its 'BIG OK' dialog")
     ap.add_argument("--paging", action="store_true",
-                    help=r"the card has \homebrew\A01..A16.BIN, A06 = about-box, the rest "
+                    help=r"the card has \mods\A01..A16.BIN, A06 = about-box, the rest "
                          "hello-gui: expect A01..A14, and page 2 row 2 to launch about-box")
     args = ap.parse_args()
     args.shots.mkdir(parents=True, exist_ok=True)
@@ -326,7 +326,7 @@ def main() -> None:
         print(f"     rows: {labels}")
 
         if args.expect_no_apps:
-            check(labels == [b"No apps in \\homebrew"], "only the placeholder row")
+            check(labels == [b"No apps in \\mods"], "only the placeholder row")
             emu.touch(150, ROW_Y[0], 2.0)
             check(emu.read(DIALOG_STATE, 1)[0] == 0 and emu.word(api + 8) == 0,
                   "tapping the placeholder does nothing")
@@ -354,7 +354,7 @@ def main() -> None:
             emu.touch(448, 170)                 # page 2/4
             emu.shot("2-picker-page2")
             launch(emu, api, 1, "about-box",
-                   [b"Homebrew SDK for the IC-7300", b"Apps live in \\homebrew"])
+                   [b"Homebrew SDK for the IC-7300", b"Apps live in \\mods"])
             emu.touch(448, 170)                 # page 3/4
             launch(emu, api, 2, "hello-gui", [b"Hello, world!"])
         else:
@@ -362,7 +362,7 @@ def main() -> None:
                   "lists ABOUT, CUBE, HELLO, MINES (sorted)")
             launch(emu, api, 2, "hello-gui", [b"Hello, world!"])
             launch(emu, api, 0, "about-box",
-                   [b"Homebrew SDK for the IC-7300", b"Apps live in \\homebrew"])
+                   [b"Homebrew SDK for the IC-7300", b"Apps live in \\mods"])
             run_cube(emu, api, 1)
             run_mines(emu, api, 3)
             launch(emu, api, 2, "hello-gui", [b"Hello, world!"])     # relaunch after the cube

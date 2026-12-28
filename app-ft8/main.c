@@ -160,8 +160,8 @@ enum {
 #define QSO_LOG_MAX      200
 #define QSO_LOG_REC_BUF  384
 #define QSO_LOG_IO_CHUNK 512
-#define QSO_LOG_DIR      "C:\\homebrew\\"
-#define FT8_CFG_PATH     "C:\\homebrew\\FT8.CFG"
+#define QSO_LOG_DIR      "C:\\mods\\"
+#define FT8_CFG_PATH     "C:\\mods\\FT8.CFG"
 #define FT8_CFG_BUF      1024
 
 static const char RX_CHARS[] = " 0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ+-./?<>dzm";
@@ -2732,7 +2732,7 @@ static void qso_log_ensure_loaded(void)
     g_qso_selected = -1;
 
     int dir = -1;
-    int drc = fw_dir_open("C:\\homebrew", &dir, g_qso_open_scratch);
+    int drc = fw_dir_open("C:\\mods", &dir, g_qso_open_scratch);
     if (fw_rpc_wait(drc, FW_RPC_ERR_SELECT) != 0)
         return;
     struct fw_dirent de;

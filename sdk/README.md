@@ -1,6 +1,6 @@
 # `sdk/` — writing homebrew apps for the IC-7300
 
-An app is a plain C program. You build it into a `NAME.BIN`, put it in `\homebrew\` on the SD
+An app is a plain C program. You build it into a `NAME.BIN`, put it in `\mods\` on the SD
 card, and start it from **MENU page 2 > MODS**, **QUICK > MODS**, or
 **MENU > SET > SD Card > MODS**. Behind those menu rows is a
 one-time **loader firmware** (`loader/`): stock v1.43 with a small loader appended, installed
@@ -26,8 +26,8 @@ python3 sdk/loader/build.py firmware/7300_143.dat build/7300_143_L.dat
 python3 qemu-machine/tools/build_flash.py build/7300_143_L.dat $D/flash.bin
 python3 sdk/tools/build_app.py -o $D/HELLO.BIN sdk/examples/hello-gui/main.c
 python3 qemu-machine/tools/build_sdcard.py -o $D/sdcard.img --size-mb 128
-mmd   -i $D/sdcard.img@@1M ::homebrew
-mcopy -i $D/sdcard.img@@1M $D/HELLO.BIN ::homebrew/
+mmd   -i $D/sdcard.img@@1M ::mods
+mcopy -i $D/sdcard.img@@1M $D/HELLO.BIN ::mods/
 python3 qemu-machine/tools/run_gui.py --no-pwrk --icount off --flash $D/flash.bin --sd $D/sdcard.img
 ```
 

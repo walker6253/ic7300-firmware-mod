@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Build the homebrew loader firmware: a stock 1.43 container with sdk/loader/loader.c appended
 and wired in. Flash the result once (SET > SD Card > Firmware Update); after that, apps are just
-.BIN files in \\homebrew\\ on the SD card (sdk/tools/build_app.py), picked from MODS.
+.BIN files in \\mods\\ on the SD card (sdk/tools/build_app.py), picked from MODS.
 
 Usage:
     python3 sdk/loader/build.py [container.dat] [output.dat]

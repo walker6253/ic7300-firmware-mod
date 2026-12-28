@@ -1,7 +1,7 @@
 /* Homebrew app API.
  *
  * An app is a plain C program: write `int main(void)`, build it with sdk/tools/build_app.py,
- * drop the resulting NAME.BIN in C:\homebrew\ on the SD card, and start it from
+ * drop the resulting NAME.BIN in C:\mods\ on the SD card, and start it from
  * MODS (MENU page 2, QUICK, or MENU > SET > SD Card). It may be up to 1 MB including bss and stack, and
  * hb/heap.h gives it another 448 KB of dynamic memory.
  *

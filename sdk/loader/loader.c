@@ -3,7 +3,7 @@
  * Entry points, patched into the stock firmware by build.py:
  *
  *   hb_menu_action -- the "MODS" row in SET > SD Card (a type-3 settings row; the
- *                     firmware calls it with no arguments on tap). Lists C:\homebrew\*.BIN and
+ *                     firmware calls it with no arguments on tap). Lists C:\mods\*.BIN and
  *                     opens the app picker: a borrowed stock list screen (see below).
  *   hb_idle_hook   -- replaces main_idle_loop's `bl civ_tx_pump`: runs civ_tx_pump as before,
  *                     puts the borrowed screen back once the picker is left, then runs the
@@ -27,7 +27,7 @@
 #include "hb/firmware.h"
 #include "hb/input.h"
 
-#define APPS_DIR            "C:\\homebrew"
+#define APPS_DIR            "C:\\mods"
 #define MAX_APPS            14          /* catalog slots build.py reserves */
 #define APP_CATALOG_FIRST   0x882       /* 0x881 is the MODS row itself */
 #define PICKER_SCREEN       0x63
@@ -145,7 +145,7 @@ static void run_app(const char *path)
     ((hb_app_entry_fn)h->entry)(&g_api);
 }
 
-/* ---- listing C:\homebrew ---------------------------------------------------------------- */
+/* ---- listing C:\mods -------------------------------------------------------------------- */
 
 static char g_names[MAX_APPS][NAME_MAX];        /* file names, e.g. "HELLO.BIN" */
 static char g_labels[MAX_APPS][NAME_MAX];       /* row labels, e.g. "HELLO" */
@@ -239,7 +239,7 @@ static struct {
 } g_stock;
 
 static const char g_title[] = "MODS";
-static const char g_no_apps[] = "No apps in \\homebrew";
+static const char g_no_apps[] = "No apps in \\mods";
 
 static void hb_app_row_action(void)
 {

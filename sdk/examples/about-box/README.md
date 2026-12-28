@@ -2,7 +2,7 @@
 
 ```c
 ui_message_box("Homebrew SDK for the IC-7300");
-ui_message_box("Apps live in \\homebrew\non the SD card.\nPick one from SD Card >\nHomebrew Apps.");
+ui_message_box("Apps live in \\mods\non the SD card.\nPick one from SD Card >\nHomebrew Apps.");
 ```
 
 The second `ui_message_box()` runs only after the first one's OK. The app is paused between them
@@ -13,4 +13,4 @@ message.
 ![The second popup](screenshots/second-dialog.png)
 
 Build: `python3 sdk/tools/build_app.py --keep sdk/examples/about-box/build -o ABOUT.BIN
-sdk/examples/about-box/main.c`, then put `ABOUT.BIN` in `\homebrew\` on the card.
+sdk/examples/about-box/main.c`, then put `ABOUT.BIN` in `\mods\` on the card.

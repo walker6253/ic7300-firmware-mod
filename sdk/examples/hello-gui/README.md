@@ -33,7 +33,7 @@ python3 sdk/tools/build_app.py --keep sdk/examples/hello-gui/build \
     -o scratch/homebrew/HELLO.BIN sdk/examples/hello-gui/main.c
 ```
 
-Copy `HELLO.BIN` into `\homebrew\` on the card, then pick **HELLO** from SD Card > Homebrew Apps.
+Copy `HELLO.BIN` into `\mods\` on the card, then pick **HELLO** from SD Card > Homebrew Apps.
 `sdk/loader/README.md` has the full emulator recipe and the end-to-end test
 (`sdk/loader/test_emu.py`), which launches this app alongside `about-box`.
 

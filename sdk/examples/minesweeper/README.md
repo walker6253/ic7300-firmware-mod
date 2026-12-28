@@ -75,7 +75,7 @@ nothing while idle. Each present redraws the whole frame, so neither buffer can 
   is still the picker, so the key press didn't leak through to it.
 
 Build: `python3 sdk/tools/build_app.py --keep sdk/examples/minesweeper/build -o MINES.BIN
-sdk/examples/minesweeper/main.c`, then put `MINES.BIN` in `\homebrew\` on the card.
+sdk/examples/minesweeper/main.c`, then put `MINES.BIN` in `\mods\` on the card.
 
 ## Open
 

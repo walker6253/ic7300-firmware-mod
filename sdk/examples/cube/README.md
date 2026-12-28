@@ -41,4 +41,4 @@ How the screen and touch are taken over (the GR3 overlay and the input grab) is 
   picker is back. HELLO launches normally afterwards.
 
 Build: `python3 sdk/tools/build_app.py --keep sdk/examples/cube/build -o CUBE.BIN
-sdk/examples/cube/main.c`, then put `CUBE.BIN` in `\homebrew\` on the card.
+sdk/examples/cube/main.c`, then put `CUBE.BIN` in `\mods\` on the card.

@@ -22,7 +22,7 @@ build/7300_143_L.dat        ← 本地构建的 1.43 loader（刷一次）
 build/CW.BIN                ← 本地构建的 CW 解码应用
 build/FT8.BIN               ← 本地构建的 FT8/FT4 解码与发射应用
 build/BPM.BIN               ← 本地构建的 BPM/WWV 授时应用
-sdcard/homebrew/FT8.CFG     ← 仓库自带配置模板（可自行编辑）
+sdcard/mods/FT8.CFG         ← 仓库自带配置模板（可自行编辑）
 ```
 
 构建输出不会提交到 Git；不同工具链版本生成的哈希可能不同。
@@ -43,14 +43,17 @@ SD 卡插到电脑上，在卡根目录建立两个文件夹，放成下面这�
 SD 卡根目录/
 ├─ IC-7300/
 │   └─ 7300_143_L.dat        ← 本地构建
-└─ homebrew/
+└─ mods/
     ├─ CW.BIN                ← 本地构建
     ├─ FT8.BIN               ← 本地构建
     ├─ BPM.BIN               ← 本地构建
     └─ FT8.CFG               ← 仓库模板
 ```
 
-- `IC-7300` 和 `homebrew` 都是固定名字，大小写照抄。
+- `IC-7300` 和 `mods` 都是固定名字，大小写照抄。
+- 如果之前使用旧版 `\homebrew` 目录：把 SD 卡上的整个 `homebrew` 文件夹改名为
+  `mods`，里面的 BIN、`FT8.CFG` 和 `.adi` 日志会一起保留，然后替换新 loader 和
+  `FT8.BIN`。
 - 如果卡里原本就有 `IC-7300` 文件夹，直接把 `7300_143_L.dat` 放进去；
   如果原来就有别的 `.dat` 在里面，**把它移走**（避免刷错文件）。
 - `FT8.CFG` 可以直接用电脑记事本编辑，但请保存为 UTF-8 或 ASCII，不要保存成
@@ -91,13 +94,13 @@ SD 卡根目录/
 
 ## 以后更新 CW.BIN
 
-不用再刷固件。把新的 `CW.BIN` 拷进 SD 卡 `\homebrew\` 覆盖掉原来的就行，
+不用再刷固件。把新的 `CW.BIN` 拷进 SD 卡 `\mods\` 覆盖掉原来的就行，
 开机后在 MODS 里点 CW 即是新版本。（从本版开始 loader 已支持“只接管下半屏”，
 以后单独换 CW.BIN 即可。）
 
 ## BPM / WWV 授时（BPM.BIN）
 
-1. 把 `BPM.BIN` 放进 SD 卡 `\homebrew\`，在 **MODS → BPM** 打开。
+1. 把 `BPM.BIN` 放进 SD 卡 `\mods\`，在 **MODS → BPM** 打开。
 2. 默认是中文界面、`+8:00` 时区和 **中国 BPM 5 MHz**；进入后会自动把当前 VFO
    切到 5 MHz 并设为 AM。主界面中间显示“本地时间”和“接收时间”两行，均按设置
    时区换算，不带 `UTC` 后缀。
@@ -120,7 +123,7 @@ SD 卡根目录/
 
 ## FT8 / FT4 解码与发射（FT8.BIN）
 
-`FT8.BIN` 与 `CW.BIN` 完全独立，放进 `\homebrew\` 后出现在同一个
+`FT8.BIN` 与 `CW.BIN` 完全独立，放进 `\mods\` 后出现在同一个
 MODS 列表里。
 
 1. 进入 **MODS → FT8**。
@@ -210,14 +213,14 @@ MODS 列表里。
       `CLEAR / 清空` 直接清空发送列表；再按发射页 `BACK / 返回` 才回到主列表。
     - **QSO 通联日志**：主列表右侧 `CALL` 下方新增 `LOG / 日志` 按钮。每次手动或
       自动 QSO 完整走到最终 `73` 时，自动追加一条 ADIF 记录到 SD 卡
-      `\homebrew\<本台呼号><YYYYMMDD>.adi`，例如
-      `\homebrew\N0CALL20261225.adi`，扩展名保持小写 `.adi`；每天新建一个文件，
+      `\mods\<本台呼号><YYYYMMDD>.adi`，例如
+      `\mods\N0CALL20261225.adi`，扩展名保持小写 `.adi`；每天新建一个文件，
       当天后续通联追加到该文件末尾。文件为 **ADIF 3.1.0**，含 `ADIF_VER`、`PROGRAMID`、
       `EOH` 文件头，每条 QSO 带 `QSO_DATE`、`TIME_ON`、`MODE`、`FREQ`、`CALL`、
       `GRIDSQUARE`、`MY_GRIDSQUARE`、`STATION_CALLSIGN`、`OPERATOR`、`RST_SENT`、
       `RST_RCVD`、`EOR` 标签，可直接导入常见日志软件。首次使用会创建当天文件，
       以后以及重启 App 后同日都追加到末尾，不覆盖旧记录；第二天自动创建新文件。
-      点 `LOG / 日志` 打开查询页面，会自动扫描 `\homebrew` 下所有日文件并按时间
+      点 `LOG / 日志` 打开查询页面，会自动扫描 `\mods` 下所有日文件并按时间
       合并，最新记录在最上，显示时间、旗标、对方呼号、网格、发送/接收报告、kHz、距离和
       模式；最多载入最近 200 条供查询，MULTI 可选行并自动翻页，中英文界面均支持。
 16. 点 `SEND`：App 会等到标题行显示的 A/B 时隙边界，再通过 7300 原生
@@ -255,9 +258,9 @@ MODS 列表里。
 
 以后升级 FT8 也只需替换 SD 卡里的 `FT8.BIN`，不用再刷 loader。
 
-## FT8 启动配置文件（`\homebrew\FT8.CFG`）
+## FT8 启动配置文件（`\mods\FT8.CFG`）
 
-把项目里的 `sdcard/homebrew/FT8.CFG` 复制到 SD 卡 `\homebrew\FT8.CFG` 即可。
+把项目里的 `sdcard/mods/FT8.CFG` 复制到 SD 卡 `\mods\FT8.CFG` 即可。
 如果卡上没有这个文件，第一次打开 FT8 App 会自动创建一份默认模板。
 
 ```ini
@@ -309,7 +312,7 @@ CQ_AFTER_FAIL=NO
 2. MENU → SET → SD Card → Firmware Update → 选那个 `.dat` → 按住 YES 1 秒。
 3. 播完重启就回原厂了。
 
-注意：回到原厂后 `homebrew\CW.BIN` 还在卡上，但菜单里没有 MODS 入口了
+注意：回到原厂后 `mods\CW.BIN` 还在卡上，但菜单里没有 MODS 入口了
 （那个入口是 loader 提供的）。
 
 ## 如果刷完开不了机
