@@ -938,27 +938,28 @@ static void draw_grid(d3_target *t, const d3_scene *sc,
 
     for (int k = 1; k <= 4; ++k) {
         int yb = foot_b - amp_back * k / 4;
-        int yf = foot_f - sc->amp_q8 * k / 4;
         d3_line_fade(t, left_b, yb >> 8, right_b, yb >> 8,
                      COL_WALL, d3_op((204 * fade_back) >> 8),
                      d3_op((204 * fade_back) >> 8));
-        d3_line_fade(t, 0, yf >> 8, left_b, yb >> 8,
-                     COL_WALL, d3_op(128), d3_op((128 * fade_back) >> 8));
-        d3_line_fade(t, D3_W - 1, yf >> 8, right_b, yb >> 8,
-                     COL_WALL, d3_op(128), d3_op((128 * fade_back) >> 8));
     }
     int corner_op = (230 * fade_back) >> 8;
     d3_line_fade(t, left_b, foot_b >> 8, left_b, top_b >> 8,
                  COL_WALL, d3_op(corner_op), d3_op(corner_op));
     d3_line_fade(t, right_b, foot_b >> 8, right_b, top_b >> 8,
                  COL_WALL, d3_op(corner_op), d3_op(corner_op));
+    for (int i = 0; i < n_refs; ++i) {
+        int xb = d3_project_x(sc, refs[i], s_back);
+        d3_line_fade(t, xb, foot_b >> 8, xb, top_b >> 8,
+                     COL_GRID, d3_op((158 * fade_back) >> 8),
+                     d3_op((158 * fade_back) >> 8));
+    }
 }
 
 static void d3_trace(d3_target *t, const d3_scene *sc, const uint8_t *lv,
                      int tq, int depth, int mesh, int16_t *horizon,
                      int32_t *front_q8)
 {
-    int s = d3_s_at(sc, tq);
+    int s = 256;
     int foot_q8 = d3_foot_at(sc, tq);
     int amp_s_q8 = (sc->amp_q8 * s) >> 8;
     int foot_px = foot_q8 >> 8;
