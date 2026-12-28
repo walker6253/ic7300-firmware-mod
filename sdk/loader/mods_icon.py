@@ -58,7 +58,7 @@ def _rect(buf: bytearray, x0: int, y0: int, w: int, h: int,
 def _font_glyphs() -> tuple[bytes, dict[str, tuple[int, int, int, int, int, int]]]:
     text = FONT_HEADER.read_text(encoding="utf-8")
     blob_match = re.search(r"font705_blob\[\d+\] = \{(.*?)\};", text, re.S)
-    table_match = re.search(r"font705_14\[95\] = \{(.*?)\};", text, re.S)
+    table_match = re.search(r"font705_17\[95\] = \{(.*?)\};", text, re.S)
     if not blob_match or not table_match:
         raise RuntimeError(f"cannot parse 705 glyph assets from {FONT_HEADER}")
     blob = bytes(int(v) for v in re.findall(r"\d+", blob_match.group(1)))
